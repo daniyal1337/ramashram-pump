@@ -1,0 +1,29 @@
+# Dependencies
+node_modules
+
+# Next.js
+.next
+out
+build
+next-env.d.ts
+*.tsbuildinfo
+
+# Generated Prisma client (recreated by `npm install`)
+src/generated
+
+# Environment: keep secrets out of git; document variables in .env.example
+.env
+.env.*
+!.env.example
+
+# Logs
+logs
+*.log
+
+# Editor and OS files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.sw?
