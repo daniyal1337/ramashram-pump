@@ -7,5 +7,1189 @@ datasource db {
   provider = "mysql"
 }
 
-// Add models here, then run `npm run db:migrate`.
-// src/data/types.ts holds the domain types the models should cover.
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum UserRole {
+  OWNER
+  MANAGER
+  CASHIER
+  CA
+}
+
+enum EmployeeRole {
+  CA
+  CASHIER
+  MANAGER
+  SUPERVISOR
+  OTHER
+}
+
+enum EmployeeStatus {
+  ACTIVE
+  ON_LEAVE
+  INACTIVE
+}
+
+enum FuelType {
+  MS
+  XP95
+  HSD
+  CNG
+}
+
+enum LiquidFuelType {
+  MS
+  XP95
+  HSD
+}
+
+enum FuelUnit {
+  L
+  KG
+}
+
+enum PumpType {
+  LIQUID
+  CNG
+}
+
+enum PumpStatus {
+  ACTIVE
+  MAINTENANCE
+}
+
+enum NozzleSide {
+  FRONT
+  BACK
+}
+
+enum ShiftStatus {
+  OPEN
+  CLOSING
+  CLOSED
+}
+
+enum AssignmentStatus {
+  ACTIVE
+  HANDED_OVER
+  COMPLETED
+  CANCELLED
+}
+
+enum MeterField {
+  OPENING
+  CLOSING
+}
+
+enum DepositType {
+  CASH
+  CASH_COINS
+  BANK_TRANSFER
+}
+
+enum DepositStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+}
+
+enum DrawerEntryType {
+  OPENING
+  CA_CASH
+  CASH_ADDED
+  WITHDRAWN
+  BANK_DEPOSIT
+  CASH_EXPENSE
+  CREDIT_CASH_PAYMENT
+  TRANSFER_IN
+  TRANSFER_OUT
+  REVERSAL
+}
+
+enum SupplierType {
+  FUEL
+  SERVICES
+}
+
+enum PaymentStatus {
+  PAID
+  PARTIAL
+  PENDING
+}
+
+enum CreditTxType {
+  SALE
+  PAYMENT
+  REVERSAL
+}
+
+enum ExpenseMethod {
+  CASH
+  UPI
+  BANK
+  CARD
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  HALF_DAY
+  LEAVE
+}
+
+enum PayrollAdjustmentType {
+  INCENTIVE
+  BONUS
+  ADVANCE
+  DEDUCTION
+}
+
+enum DocStatus {
+  VERIFIED
+  PENDING
+  MISSING
+}
+
+enum NfrCategory {
+  COLD_DRINKS
+  WATER
+  BATTERY_WATER
+  OTHER
+}
+
+enum DigitalTerminalProvider {
+  PAYTM
+  PAYTM_CARD
+  AGS
+  PINELABS
+  XTRAPOWER
+  OTHER
+}
+
+enum ReminderPriority {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum ReminderRecurrence {
+  NONE
+  DAILY
+  WEEKLY
+  MONTHLY
+  YEARLY
+}
+
+enum UploadBatchStatus {
+  STAGED
+  APPROVED
+  REJECTED
+}
+
+enum UploadRowStatus {
+  VALID
+  ERROR
+}
+
+// ---------------------------------------------------------------------------
+// 1. Station, Auth, Users & Sessions (RBAC enforced in service layer)
+// ---------------------------------------------------------------------------
+
+model Station {
+  id         String   @id @default(cuid()) @db.VarChar(64)
+  code       String   @unique @db.VarChar(32)
+  name       String   @db.VarChar(160)
+  address    String?  @db.VarChar(255)
+  phone      String?  @db.VarChar(32)
+  email      String?  @db.VarChar(160)
+  gstin      String?  @db.VarChar(32)
+  dealerCode String?  @map("dealer_code") @db.VarChar(64)
+  oilCompany String?  @map("oil_company") @db.VarChar(100)
+  timezone   String   @default("Asia/Kolkata") @db.VarChar(64)
+  createdAt  DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  users             User[]
+  employees         Employee[]
+  shiftDefinitions  ShiftDefinition[]
+  shiftInstances    ShiftInstance[]
+  fuelPrices        FuelPrice[]
+  tanks             Tank[]
+  pumps             Pump[]
+  suppliers         Supplier[]
+  creditCustomers   CreditCustomer[]
+  expenses          Expense[]
+  lubeProducts      LubeProduct[]
+  nfrProducts       NfrProduct[]
+  dailySheets       DailySheet[]
+  dailyFuelRollups  DailyFuelRollup[]
+  dailyCaRollups    DailyCaRollup[]
+  cashDrawerEntries CashDrawerEntry[]
+  reminders         Reminder[]
+  dailyTasks        DailyTask[]
+  uploadBatches     UploadBatch[]
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+  idempotencyKeys   IdempotencyKey[]
+
+  @@map("stations")
+}
+
+model User {
+  id           String    @id @default(cuid()) @db.VarChar(64)
+  stationId    String    @map("station_id") @db.VarChar(64)
+  employeeId   String?   @unique @map("employee_id") @db.VarChar(64)
+  email        String    @unique @db.VarChar(191)
+  passwordHash String    @map("password_hash") @db.VarChar(255)
+  fullName     String    @map("full_name") @db.VarChar(120)
+  phone        String?   @db.VarChar(32)
+  role         UserRole
+  isActive     Boolean   @default(true) @map("is_active")
+  lastLoginAt  DateTime? @map("last_login_at") @db.DateTime(3)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  station            Station           @relation(fields: [stationId], references: [id], onDelete: Restrict)
+  employee           Employee?         @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  sessions           Session[]
+  notifications      Notification[]
+  auditLogs          AuditLog[]
+  createdHandovers   CaHandover[]      @relation("HandoverCreatedBy")
+  confirmedReadings  NozzleShiftReading[] @relation("ReadingConfirmedBy")
+  meterCorrections   MeterCorrection[]
+  fuelTestings       FuelTesting[]
+  createdDrawerTxns  CashDrawerEntry[]
+  createdCreditTxns  CreditTransaction[]
+  recordedDips       TankDip[]
+  taskUpdates        TaskUpdate[]
+  uploadedBatches    UploadBatch[]     @relation("BatchUploadedBy")
+  reviewedBatches    UploadBatch[]     @relation("BatchReviewedBy")
+
+  @@index([stationId, role, isActive])
+  @@map("users")
+}
+
+model Session {
+  id        String    @id @default(cuid()) @db.VarChar(64)
+  userId    String    @map("user_id") @db.VarChar(64)
+  tokenHash String    @unique @map("token_hash") @db.Char(64)
+  userAgent String?   @map("user_agent") @db.VarChar(255)
+  ipAddress String?   @map("ip_address") @db.VarChar(64)
+  expiresAt DateTime  @map("expires_at") @db.DateTime(3)
+  revokedAt DateTime? @map("revoked_at") @db.DateTime(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("sessions")
+}
+
+model IdempotencyKey {
+  id             String   @id @default(cuid()) @db.VarChar(64)
+  stationId      String   @map("station_id") @db.VarChar(64)
+  endpoint       String   @db.VarChar(160)
+  idempotencyKey String   @map("idempotency_key") @db.VarChar(128)
+  statusCode     Int      @map("status_code")
+  responseJson   Json     @map("response_json")
+  createdAt      DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  station Station @relation(fields: [stationId], references: [id], onDelete: Cascade)
+
+  @@unique([stationId, endpoint, idempotencyKey])
+  @@index([createdAt])
+  @@map("idempotency_keys")
+}
+
+// ---------------------------------------------------------------------------
+// 2. Shift Definitions, Fuel Pricing & Shift Instances
+// ---------------------------------------------------------------------------
+
+model ShiftDefinition {
+  id          String @id @default(cuid()) @db.VarChar(64)
+  stationId   String @map("station_id") @db.VarChar(64)
+  shiftNumber Int    @map("shift_number") // 1, 2, 3
+  code        String @db.VarChar(8) // "S1", "S2", "S3"
+  name        String @db.VarChar(64)
+  startTime   String @map("start_time") @db.Char(5) // "06:00"
+  endTime     String @map("end_time") @db.Char(5) // "14:00"
+  isOvernight Boolean @default(false) @map("is_overnight")
+
+  station Station @relation(fields: [stationId], references: [id], onDelete: Cascade)
+
+  @@unique([stationId, shiftNumber])
+  @@unique([stationId, code])
+  @@map("shift_definitions")
+}
+
+model FuelPrice {
+  id            String   @id @default(cuid()) @db.VarChar(64)
+  stationId     String   @map("station_id") @db.VarChar(64)
+  fuelType      FuelType @map("fuel_type")
+  unit          FuelUnit
+  ratePerUnit   Decimal  @map("rate_per_unit") @db.Decimal(10, 2)
+  effectiveFrom DateTime @map("effective_from") @db.DateTime(3)
+  createdAt     DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  station Station @relation(fields: [stationId], references: [id], onDelete: Cascade)
+
+  @@index([stationId, fuelType, effectiveFrom])
+  @@map("fuel_prices")
+}
+
+model ShiftInstance {
+  id           String      @id @default(cuid()) @db.VarChar(64)
+  stationId    String      @map("station_id") @db.VarChar(64)
+  businessDate DateTime    @map("business_date") @db.Date
+  shiftNumber  Int         @map("shift_number") // 1, 2, 3
+  shiftCode    String      @map("shift_code") @db.VarChar(8)
+  status       ShiftStatus @default(OPEN)
+  openedAt     DateTime    @default(now()) @map("opened_at") @db.DateTime(3)
+  closedAt     DateTime?   @map("closed_at") @db.DateTime(3)
+  closedById   String?     @map("closed_by_id") @db.VarChar(64)
+  version      Int         @default(1)
+
+  station           Station              @relation(fields: [stationId], references: [id], onDelete: Restrict)
+  assignments       PumpAssignment[]
+  handovers         CaHandover[]
+  readings          NozzleShiftReading[]
+  fuelTestings      FuelTesting[]
+  caSettlements     CaShiftSettlement[]
+  caDeposits        CaDeposit[]
+  cashDrawerEntries CashDrawerEntry[]
+  creditTxns        CreditTransaction[]
+
+  @@unique([stationId, businessDate, shiftNumber])
+  @@index([stationId, status])
+  @@map("shift_instances")
+}
+
+// ---------------------------------------------------------------------------
+// 3. Forecourt (Liquid Tanks, Dispensers, CNG Units, Non-Sequential Nozzles)
+// ---------------------------------------------------------------------------
+
+model Tank {
+  id                 String         @id @default(cuid()) @db.VarChar(64)
+  stationId          String         @map("station_id") @db.VarChar(64)
+  code               String         @db.VarChar(32) // "ms1", "ms2", "ms3", "xp95", "hsd"
+  name               String         @db.VarChar(64)
+  fuelType           LiquidFuelType @map("fuel_type")
+  capacityLitres     Decimal        @map("capacity_litres") @db.Decimal(12, 2)
+  openingStockLitres Decimal        @map("opening_stock_litres") @db.Decimal(12, 2)
+  minAlertLitres     Decimal        @map("min_alert_litres") @db.Decimal(12, 2)
+  lastDeliveryDate   DateTime?      @map("last_delivery_date") @db.Date
+  createdAt          DateTime       @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt          DateTime       @updatedAt @map("updated_at") @db.DateTime(3)
+
+  station          Station              @relation(fields: [stationId], references: [id], onDelete: Restrict)
+  nozzles          Nozzle[]
+  snapshotReadings NozzleShiftReading[]
+  deliveries       FuelDelivery[]
+  dips             TankDip[]
+
+  @@unique([stationId, code])
+  @@map("tanks")
+}
+
+model Pump {
+  id         String     @id @default(cuid()) @db.VarChar(64)
+  stationId  String     @map("station_id") @db.VarChar(64)
+  number     Int // 1..6 for liquid pumps, 101+ or 7.. for CNG units
+  hardwareId String     @map("hardware_id") @db.VarChar(64)
+  unitLabel  String     @map("unit_label") @db.VarChar(64) // "Pump 1", "CNG Unit A"
+  pumpType   PumpType   @default(LIQUID) @map("pump_type")
+  model      String?    @db.VarChar(100)
+  rowNum     Int        @default(1) @map("row_num") // 1=Front island, 2=Rear island
+  status     PumpStatus @default(ACTIVE)
+  createdAt  DateTime   @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt  DateTime   @updatedAt @map("updated_at") @db.DateTime(3)
+
+  station     Station             @relation(fields: [stationId], references: [id], onDelete: Restrict)
+  nozzles     Nozzle[]
+  assignments PumpAssignment[]
+  creditTxns  CreditTransaction[]
+
+  @@unique([stationId, hardwareId])
+  @@unique([stationId, number])
+  @@map("pumps")
+}
+
+model Nozzle {
+  id             String      @id @default(cuid()) @db.VarChar(64)
+  pumpId         String      @map("pump_id") @db.VarChar(64)
+  // Real owner codes: MS 1..4, MS 9..20 (5-8 skipped), XP 1..4, HSD 1..4, CNG-1..4 / CNG-1..2
+  displayCode    String      @map("display_code") @db.VarChar(32)
+  fuelType       FuelType    @map("fuel_type")
+  side           NozzleSide?
+  slot           Int // 1..4
+  tankId         String?     @map("tank_id") @db.VarChar(64) // NULL for CNG
+  cngCascadeCode String?     @map("cng_cascade_code") @db.VarChar(32)
+  isActive       Boolean     @default(true) @map("is_active")
+
+  pump         Pump                 @relation(fields: [pumpId], references: [id], onDelete: Cascade)
+  tank         Tank?                @relation(fields: [tankId], references: [id], onDelete: Restrict)
+  assignments  PumpAssignment[]
+  readings     NozzleShiftReading[]
+  fuelTestings FuelTesting[]
+  creditTxns   CreditTransaction[]
+
+  @@unique([pumpId, displayCode])
+  @@index([tankId])
+  @@map("nozzles")
+}
+
+// ---------------------------------------------------------------------------
+// 4. People, Employees, HR & Payroll
+// ---------------------------------------------------------------------------
+
+model Employee {
+  id           String         @id @default(cuid()) @db.VarChar(64)
+  stationId    String         @map("station_id") @db.VarChar(64)
+  empCode      String         @map("emp_code") @db.VarChar(32) // "RSS-CA-101"
+  name         String         @db.VarChar(120)
+  role         EmployeeRole
+  designation  String         @db.VarChar(100)
+  phone        String?        @db.VarChar(32)
+  address      String?        @db.VarChar(255)
+  joinedAt     DateTime       @map("joined_at") @db.Date
+  status       EmployeeStatus @default(ACTIVE)
+  monthlyGross Decimal        @map("monthly_gross") @db.Decimal(12, 2)
+  onLeave      Boolean        @default(false) @map("on_leave")
+  createdAt    DateTime       @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime       @updatedAt @map("updated_at") @db.DateTime(3)
+
+  station            Station             @relation(fields: [stationId], references: [id], onDelete: Restrict)
+  user               User?
+  assignments        PumpAssignment[]
+  outgoingHandovers  CaHandover[]        @relation("HandoverOutgoingCa")
+  incomingHandovers  CaHandover[]        @relation("HandoverIncomingCa")
+  caSettlements      CaShiftSettlement[]
+  caDeposits         CaDeposit[]         @relation("DepositCa")
+  confirmedDeposits  CaDeposit[]         @relation("DepositCashier")
+  creditTxns         CreditTransaction[]
+  documents          EmployeeDocument[]
+  attendanceRecords  AttendanceRecord[]
+  payrollAdjustments PayrollAdjustment[]
+  salaryPayments     SalaryPayment[]
+  dailyCaRollups     DailyCaRollup[]
+  assignedTasks      DailyTask[]
+  assignedReminders  Reminder[]
+
+  @@unique([stationId, empCode])
+  @@index([stationId, role, status])
+  @@map("employees")
+}
+
+model EmployeeDocument {
+  id         String    @id @default(cuid()) @db.VarChar(64)
+  employeeId String    @map("employee_id") @db.VarChar(64)
+  docType    String    @map("doc_type") @db.VarChar(80)
+  status     DocStatus @default(MISSING)
+  fileName   String?   @map("file_name") @db.VarChar(255)
+  fileType   String?   @map("file_type") @db.VarChar(100)
+  fileSize   Int?      @map("file_size")
+  fileUrl    String?   @map("file_url") @db.VarChar(512)
+  verified   Boolean   @default(false)
+  uploadedAt DateTime? @map("uploaded_at") @db.DateTime(3)
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, docType])
+  @@map("employee_documents")
+}
+
+model AttendanceRecord {
+  id         String           @id @default(cuid()) @db.VarChar(64)
+  employeeId String           @map("employee_id") @db.VarChar(64)
+  date       DateTime         @db.Date
+  status     AttendanceStatus
+  note       String?          @db.VarChar(255)
+  createdAt  DateTime         @default(now()) @map("created_at") @db.DateTime(3)
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, date])
+  @@map("attendance_records")
+}
+
+model PayrollAdjustment {
+  id         String                @id @default(cuid()) @db.VarChar(64)
+  employeeId String                @map("employee_id") @db.VarChar(64)
+  month      String                @db.Char(7) // "YYYY-MM"
+  type       PayrollAdjustmentType
+  amount     Decimal               @db.Decimal(12, 2)
+  note       String?               @db.VarChar(255)
+  createdAt  DateTime              @default(now()) @map("created_at") @db.DateTime(3)
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, month])
+  @@map("payroll_adjustments")
+}
+
+model SalaryPayment {
+  id          String   @id @default(cuid()) @db.VarChar(64)
+  employeeId  String   @map("employee_id") @db.VarChar(64)
+  month       String   @db.Char(7) // "YYYY-MM"
+  amount      Decimal  @db.Decimal(12, 2)
+  method      String   @db.VarChar(40)
+  referenceNo String?  @map("reference_no") @db.VarChar(100)
+  paidAt      DateTime @map("paid_at") @db.DateTime(3)
+  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@index([employeeId, month])
+  @@map("salary_payments")
+}
+
+// ---------------------------------------------------------------------------
+// 5. Assignments, Handovers, Nozzle Readings & Fuel Testing
+//    NOTE: Multi-machine/multi-nozzle concurrent assignments per CA are ALLOWED.
+//    Concurrency guard uses InnoDB `SELECT ... FOR UPDATE` on `nozzles`.
+// ---------------------------------------------------------------------------
+
+model PumpAssignment {
+  id              String           @id @default(cuid()) @db.VarChar(64)
+  shiftInstanceId String           @map("shift_instance_id") @db.VarChar(64)
+  pumpId          String           @map("pump_id") @db.VarChar(64)
+  nozzleId        String           @map("nozzle_id") @db.VarChar(64)
+  side            NozzleSide?
+  caId            String           @map("ca_id") @db.VarChar(64)
+  startAt         DateTime         @map("start_at") @db.DateTime(3)
+  endAt           DateTime         @map("end_at") @db.DateTime(3)
+  status          AssignmentStatus @default(ACTIVE)
+  createdAt       DateTime         @default(now()) @map("created_at") @db.DateTime(3)
+
+  shiftInstance ShiftInstance        @relation(fields: [shiftInstanceId], references: [id], onDelete: Restrict)
+  pump          Pump                 @relation(fields: [pumpId], references: [id], onDelete: Restrict)
+  nozzle        Nozzle               @relation(fields: [nozzleId], references: [id], onDelete: Restrict)
+  ca            Employee             @relation(fields: [caId], references: [id], onDelete: Restrict)
+  handovers     CaHandover[]
+  readings      NozzleShiftReading[]
+
+  @@index([nozzleId, status, startAt, endAt])
+  @@index([shiftInstanceId, caId, status])
+  @@map("pump_assignments")
+}
+
+model CaHandover {
+  id               String   @id @default(cuid()) @db.VarChar(64)
+  assignmentId     String   @map("assignment_id") @db.VarChar(64)
+  shiftInstanceId  String   @map("shift_instance_id") @db.VarChar(64)
+  outgoingCaId     String   @map("outgoing_ca_id") @db.VarChar(64)
+  incomingCaId     String   @map("incoming_ca_id") @db.VarChar(64)
+  handoverAt       DateTime @map("handover_at") @db.DateTime(3)
+  note             String?  @db.Text
+  readingSnapshots Json     @map("reading_snapshots")
+  totalQty         Decimal  @map("total_qty") @db.Decimal(12, 3)
+  totalAmount      Decimal  @map("total_amount") @db.Decimal(14, 2)
+  createdById      String   @map("created_by_id") @db.VarChar(64)
+  createdAt        DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  assignment    PumpAssignment @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
+  shiftInstance ShiftInstance  @relation(fields: [shiftInstanceId], references: [id], onDelete: Restrict)
+  outgoingCa    Employee       @relation("HandoverOutgoingCa", fields: [outgoingCaId], references: [id], onDelete: Restrict)
+  incomingCa    Employee       @relation("HandoverIncomingCa", fields: [incomingCaId], references: [id], onDelete: Restrict)
+  createdBy     User           @relation("HandoverCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([shiftInstanceId, handoverAt])
+  @@map("ca_handovers")
+}
+
+model NozzleShiftReading {
+  id              String    @id @default(cuid()) @db.VarChar(64)
+  shiftInstanceId String    @map("shift_instance_id") @db.VarChar(64)
+  assignmentId    String?   @map("assignment_id") @db.VarChar(64)
+  nozzleId        String    @map("nozzle_id") @db.VarChar(64)
+  tankId          String?   @map("tank_id") @db.VarChar(64) // Snapshot at shift time (NULL for CNG)
+  openingMeter    Decimal   @map("opening_meter") @db.Decimal(12, 3)
+  closingMeter    Decimal?  @map("closing_meter") @db.Decimal(12, 3)
+  testingQty      Decimal   @default(0) @map("testing_qty") @db.Decimal(10, 3)
+  rate            Decimal   @db.Decimal(10, 2) // Snapshotted rate
+  confirmedById   String?   @map("confirmed_by_id") @db.VarChar(64)
+  confirmedAt     DateTime? @map("confirmed_at") @db.DateTime(3)
+  version         Int       @default(1)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  shiftInstance ShiftInstance     @relation(fields: [shiftInstanceId], references: [id], onDelete: Restrict)
+  assignment    PumpAssignment?   @relation(fields: [assignmentId], references: [id], onDelete: SetNull)
+  nozzle        Nozzle            @relation(fields: [nozzleId], references: [id], onDelete: Restrict)
+  tank          Tank?             @relation(fields: [tankId], references: [id], onDelete: Restrict)
+  confirmedBy   User?             @relation("ReadingConfirmedBy", fields: [confirmedById], references: [id], onDelete: SetNull)
+  corrections   MeterCorrection[]
+  fuelTestings  FuelTesting[]
+
+  @@unique([shiftInstanceId, nozzleId, assignmentId])
+  @@index([shiftInstanceId, nozzleId])
+  @@map("nozzle_shift_readings")
+}
+
+model MeterCorrection {
+  id             String     @id @default(cuid()) @db.VarChar(64)
+  readingId      String     @map("reading_id") @db.VarChar(64)
+  field          MeterField
+  oldValue       Decimal?   @map("old_value") @db.Decimal(12, 3)
+  newValue       Decimal    @map("new_value") @db.Decimal(12, 3)
+  reason         String     @db.VarChar(500)
+  authorizedById String     @map("authorized_by_id") @db.VarChar(64)
+  createdAt      DateTime   @default(now()) @map("created_at") @db.DateTime(3)
+
+  reading      NozzleShiftReading @relation(fields: [readingId], references: [id], onDelete: Restrict)
+  authorizedBy User               @relation(fields: [authorizedById], references: [id], onDelete: Restrict)
+
+  @@index([readingId, createdAt])
+  @@map("meter_corrections")
+}
+
+model FuelTesting {
+  id              String   @id @default(cuid()) @db.VarChar(64)
+  readingId       String   @map("reading_id") @db.VarChar(64)
+  nozzleId        String   @map("nozzle_id") @db.VarChar(64)
+  shiftInstanceId String   @map("shift_instance_id") @db.VarChar(64)
+  qty             Decimal  @db.Decimal(10, 3)
+  reason          String   @db.VarChar(255)
+  authorizedById  String   @map("authorized_by_id") @db.VarChar(64)
+  createdAt       DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  reading       NozzleShiftReading @relation(fields: [readingId], references: [id], onDelete: Restrict)
+  nozzle        Nozzle             @relation(fields: [nozzleId], references: [id], onDelete: Restrict)
+  shiftInstance ShiftInstance      @relation(fields: [shiftInstanceId], references: [id], onDelete: Restrict)
+  authorizedBy  User               @relation(fields: [authorizedById], references: [id], onDelete: Restrict)
+
+  @@index([shiftInstanceId, nozzleId])
+  @@map("fuel_testings")
+}
+
+// ---------------------------------------------------------------------------
+// 6. Cash Drawer, Denominations, CA Deposits & Shift Settlements (Immutable)
+// ---------------------------------------------------------------------------
+
+model CashDrawerEntry {
+  id              String          @id @default(cuid()) @db.VarChar(64)
+  stationId       String          @map("station_id") @db.VarChar(64)
+  businessDate    DateTime        @map("business_date") @db.Date
+  shiftInstanceId String?         @map("shift_instance_id") @db.VarChar(64)
+  entryType       DrawerEntryType @map("entry_type")
+  amount          Decimal         @db.Decimal(14, 2)
+  denominations   Json?
+  reversesEntryId String?         @unique @map("reverses_entry_id") @db.VarChar(64)
+  sourceRefType   String?         @map("source_ref_type") @db.VarChar(48)
+  sourceRefId     String?         @map("source_ref_id") @db.VarChar(64)
+  note            String?         @db.VarChar(500)
+  occurredAt      DateTime        @default(now()) @map("occurred_at") @db.DateTime(3)
+  createdById     String          @map("created_by_id") @db.VarChar(64)
+  createdAt       DateTime        @default(now()) @map("created_at") @db.DateTime(3)
+
+  station       Station          @relation(fields: [stationId], references: [id], onDelete: Restrict)
+  shiftInstance ShiftInstance?   @relation(fields: [shiftInstanceId], references: [id], onDelete: Restrict)
+  createdBy     User             @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  reversesEntry CashDrawerEntry? @relation("DrawerEntryReversal", fields: [reversesEntryId], references: [id], onDelete: Restrict)
+  reversedBy    CashDrawerEntry? @relation("DrawerEntryReversal")
+
+  @@index([stationId, businessDate, entryType])
+  @@index([shiftInstanceId])
+  @@map("cash_drawer_entries")
+}
+
+model CaShiftSettlement {
+  id              String   @id @default(cuid()) @db.VarChar(64)
+  shiftInstanceId String   @map("shift_instance_id") @db.VarChar(64)
+  caId            String   @map("ca_id") @db.VarChar(64)
+  upiAmount       Decimal  @default(0) @map("upi_amount") @db.Decimal(14, 2)
+  cardAmount      Decimal  @default(0) @map("card_amount") @db.Decimal(14, 2)
+  creditAmount    Decimal  @default(0) @map("credit_amount") @db.Decimal(14, 2)
+  openingCarryBal Decimal  @default(0) @map("opening_carry_bal") @db.Decimal(12, 2)
+  closingCarryBal Decimal  @default(0) @map("closing_carry_bal") @db.Decimal(12, 2)
+  version         Int      @default(1)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  shiftInstance ShiftInstance @relation(fields: [shiftInstanceId], references: [id], onDelete: Restrict)
+  ca            Employee      @relation(fields: [caId], references: [id], onDelete: Restrict)
+  deposits      CaDeposit[]
+
+  @@unique([shiftInstanceId, caId])
+  @@map("ca_shift_settlements")
+}
+
+model CaDeposit {
+  id              String        @id @default(cuid()) @db.VarChar(64)
+  shiftInstanceId String        @map("shift_instance_id") @db.VarChar(64)
+  settlementId    String?       @map("settlement_id") @db.VarChar(64)
+  caId            String        @map("ca_id") @db.VarChar(64)
+  cashierId       String?       @map("cashier_id") @db.VarChar(64)
+  depositType     DepositType   @map("deposit_type")
+  amount          Decimal       @db.Decimal(14, 2)
+  denominations   Json?
+  status          DepositStatus @default(PENDING)
+  receiptUrl      String?       @map("receipt_url") @db.VarChar(512)
+  remarks         String?       @db.VarChar(500)
+  rejectReason    String?       @map("reject_reason") @db.VarChar(500)
+  occurredAt      DateTime      @default(now()) @map("occurred_at") @db.DateTime(3)
+  confirmedAt     DateTime?     @map("confirmed_at") @db.DateTime(3)
+  createdAt       DateTime      @default(now()) @map("created_at") @db.DateTime(3)
+
+  shiftInstance ShiftInstance      @relation(fields: [shiftInstanceId], references: [id], onDelete: Restrict)
+  settlement    CaShiftSettlement? @relation(fields: [settlementId], references: [id], onDelete: SetNull)
+  ca            Employee           @relation("DepositCa", fields: [caId], references: [id], onDelete: Restrict)
+  cashier       Employee?          @relation("DepositCashier", fields: [cashierId], references: [id], onDelete: SetNull)
+
+  @@index([shiftInstanceId, status])
+  @@index([caId, occurredAt])
+  @@map("ca_deposits")
+}
+
+// ---------------------------------------------------------------------------
+// 7. Stock, Suppliers, Fuel Deliveries & Physical Dips
+// ---------------------------------------------------------------------------
+
+model Supplier {
+  id        String       @id @default(cuid()) @db.VarChar(64)
+  stationId String       @map("station_id") @db.VarChar(64)
+  name      String       @db.VarChar(160)
+  contact   String?      @db.VarChar(120)
+  phone     String?      @db.VarChar(32)
+  type      SupplierType
+  createdAt DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+
+  station          Station           @relation(fields: [stationId], references: [id], onDelete: Restrict)
+  deliveries       FuelDelivery[]
+  supplierPayments SupplierPayment[]
+
+  @@index([stationId, type])
+  @@map("suppliers")
+}
+
+model FuelDelivery {
+  id              String        @id @default(cuid()) @db.VarChar(64)
+  tankId          String        @map("tank_id") @db.VarChar(64)
+  supplierId      String        @map("supplier_id") @db.VarChar(64)
+  deliveryDate    DateTime      @map("delivery_date") @db.Date
+  tankerNo        String        @map("tanker_no") @db.VarChar(64)
+  invoiceNo       String        @map("invoice_no") @db.VarChar(64)
+  qtyLitres       Decimal       @map("qty_litres") @db.Decimal(12, 3)
+  rate            Decimal       @db.Decimal(10, 2)
+  totalAmount     Decimal       @map("total_amount") @db.Decimal(14, 2)
+  paidAmount      Decimal       @default(0) @map("paid_amount") @db.Decimal(14, 2)
+  status          PaymentStatus @default(PENDING)
+  stockBefore     Decimal?      @map("stock_before") @db.Decimal(12, 2)
+  invoicePhotoUrl String?       @map("invoice_photo_url") @db.VarChar(512)
+  forceOverfill   Boolean       @default(false) @map("force_overfill")
+  notes           String?       @db.VarChar(500)
+  createdAt       DateTime      @default(now()) @map("created_at") @db.DateTime(3)
+
+  tank     Tank              @relation(fields: [tankId], references: [id], onDelete: Restrict)
+  supplier Supplier          @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  payments SupplierPayment[]
+
+  @@index([tankId, deliveryDate])
+  @@index([supplierId, status])
+  @@map("fuel_deliveries")
+}
+
+model SupplierPayment {
+  id                String   @id @default(cuid()) @db.VarChar(64)
+  supplierId        String   @map("supplier_id") @db.VarChar(64)
+  deliveryId        String?  @map("delivery_id") @db.VarChar(64)
+  amount            Decimal  @db.Decimal(14, 2)
+  method            String   @db.VarChar(40)
+  referenceNo       String?  @map("reference_no") @db.VarChar(100)
+  reversesPaymentId String?  @unique @map("reverses_payment_id") @db.VarChar(64)
+  paidAt            DateTime @map("paid_at") @db.DateTime(3)
+  createdAt         DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  supplier        Supplier         @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  delivery        FuelDelivery?    @relation(fields: [deliveryId], references: [id], onDelete: SetNull)
+  reversesPayment SupplierPayment? @relation("SupplierPaymentReversal", fields: [reversesPaymentId], references: [id], onDelete: Restrict)
+  reversedBy      SupplierPayment? @relation("SupplierPaymentReversal")
+
+  @@index([supplierId, paidAt])
+  @@map("supplier_payments")
+}
+
+model TankDip {
+  id                String   @id @default(cuid()) @db.VarChar(64)
+  tankId            String   @map("tank_id") @db.VarChar(64)
+  businessDate      DateTime @map("business_date") @db.Date
+  physicalDipLitres Decimal  @map("physical_dip_litres") @db.Decimal(12, 2)
+  bookStockLitres   Decimal  @map("book_stock_litres") @db.Decimal(12, 2)
+  variationLitres   Decimal  @map("variation_litres") @db.Decimal(12, 2)
+  recordedById      String   @map("recorded_by_id") @db.VarChar(64)
+  recordedAt        DateTime @default(now()) @map("recorded_at") @db.DateTime(3)
+
+  tank       Tank @relation(fields: [tankId], references: [id], onDelete: Restrict)
+  recordedBy User @relation(fields: [recordedById], references: [id], onDelete: Restrict)
+
+  @@index([tankId, businessDate])
+  @@map("tank_dips")
+}
+
+// ---------------------------------------------------------------------------
+// 8. Credit / Udhar & Expenses
+// ---------------------------------------------------------------------------
+
+model CreditCustomer {
+  id             String   @id @default(cuid()) @db.VarChar(64)
+  stationId      String   @map("station_id") @db.VarChar(64)
+  businessName   String   @map("business_name") @db.VarChar(160)
+  contactPerson  String?  @map("contact_person") @db.VarChar(120)
+  phone          String?  @db.VarChar(32)
+  address        String?  @db.VarChar(255)
+  creditLimit    Decimal  @default(0) @map("credit_limit") @db.Decimal(14, 2)
+  openingBalance Decimal  @default(0) @map("opening_balance") @db.Decimal(14, 2)
+  sinceDate      DateTime? @map("since_date") @db.Date
+  createdAt      DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  station      Station             @relation(fields: [stationId], references: [id], onDelete: Restrict)
+  vehicles     Vehicle[]
+  transactions CreditTransaction[]
+
+  @@index([stationId, businessName])
+  @@map("credit_customers")
+}
+
+model Vehicle {
+  id         String @id @default(cuid()) @db.VarChar(64)
+  customerId String @map("customer_id") @db.VarChar(64)
+  regNo      String @map("reg_no") @db.VarChar(32)
+
+  customer CreditCustomer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, regNo])
+  @@map("vehicles")
+}
+
+model CreditTransaction {
+  id              String       @id @default(cuid()) @db.VarChar(64)
+  customerId      String       @map("customer_id") @db.VarChar(64)
+  txType          CreditTxType @map("tx_type")
+  businessDate    DateTime     @map("business_date") @db.Date
+  fuelType        FuelType?    @map("fuel_type")
+  litres          Decimal?     @db.Decimal(12, 3)
+  rate            Decimal?     @db.Decimal(10, 2)
+  amount          Decimal      @db.Decimal(14, 2)
+  denominations   Json?
+  vehicleNo       String?      @map("vehicle_no") @db.VarChar(32)
+  pumpId          String?      @map("pump_id") @db.VarChar(64)
+  nozzleId        String?      @map("nozzle_id") @db.VarChar(64)
+  shiftInstanceId String?      @map("shift_instance_id") @db.VarChar(64)
+  caId            String?      @map("ca_id") @db.VarChar(64)
+  paymentMethod   String?      @map("payment_method") @db.VarChar(48)
+  referenceNo     String?      @map("reference_no") @db.VarChar(100)
+  note            String?      @db.VarChar(500)
+  reversesTxId    String?      @unique @map("reverses_tx_id") @db.VarChar(64)
+  createdById     String       @map("created_by_id") @db.VarChar(64)
+  createdAt       DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+
+  customer      CreditCustomer     @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  pump          Pump?              @relation(fields: [pumpId], references: [id], onDelete: SetNull)
+  nozzle        Nozzle?            @relation(fields: [nozzleId], references: [id], onDelete: SetNull)
+  shiftInstance ShiftInstance?     @relation(fields: [shiftInstanceId], references: [id], onDelete: SetNull)
+  ca            Employee?          @relation(fields: [caId], references: [id], onDelete: SetNull)
+  createdBy     User               @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  reversesTx    CreditTransaction? @relation("CreditTxReversal", fields: [reversesTxId], references: [id], onDelete: Restrict)
+  reversedBy    CreditTransaction? @relation("CreditTxReversal")
+
+  @@index([customerId, businessDate])
+  @@index([businessDate, txType])
+  @@map("credit_transactions")
+}
+
+model Expense {
+  id            String        @id @default(cuid()) @db.VarChar(64)
+  stationId     String        @map("station_id") @db.VarChar(64)
+  businessDate  DateTime      @map("business_date") @db.Date
+  category      String        @default("Other expenses") @db.VarChar(64)
+  description   String        @db.VarChar(255)
+  amount        Decimal       @db.Decimal(14, 2)
+  method        ExpenseMethod @default(CASH)
+  denominations Json?
+  paidBy        String?       @map("paid_by") @db.VarChar(120)
+  note          String?       @db.VarChar(500)
+  receiptUrl    String?       @map("receipt_url") @db.VarChar(512)
+  hasReceipt    Boolean       @default(false) @map("has_receipt")
+  createdAt     DateTime      @default(now()) @map("created_at") @db.DateTime(3)
+
+  station Station @relation(fields: [stationId], references: [id], onDelete: Restrict)
+
+  @@index([stationId, businessDate])
+  @@map("expenses")
+}
+
+// ---------------------------------------------------------------------------
+// 9. Daily Sheet, Lubes, NFR (COLD DRINKS) & Analytics Rollups
+// ---------------------------------------------------------------------------
+
+model DailySheet {
+  id                String   @id @default(cuid()) @db.VarChar(64)
+  stationId         String   @map("station_id") @db.VarChar(64)
+  businessDate      DateTime @map("business_date") @db.Date
+  lubesTotal        Decimal  @default(0) @map("lubes_total") @db.Decimal(14, 2)
+  nfrPrevBalance    Decimal  @default(0) @map("nfr_prev_balance") @db.Decimal(14, 2)
+  nfrTotal          Decimal  @default(0) @map("nfr_total") @db.Decimal(14, 2)
+  pucAmount         Decimal  @default(0) @map("puc_amount") @db.Decimal(12, 2)
+  lastBalance       Decimal  @default(0) @map("last_balance") @db.Decimal(14, 2)
+  tyreDepositNote   String?  @map("tyre_deposit_note") @db.VarChar(255)
+  tyreDepositAmount Decimal  @default(0) @map("tyre_deposit_amount") @db.Decimal(12, 2)
+  autoLinkDigital   Boolean  @default(true) @map("auto_link_digital")
+  locked            Boolean  @default(false)
+  lockedAt          DateTime? @map("locked_at") @db.DateTime(3)
+  version           Int      @default(1)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  station          Station                @relation(fields: [stationId], references: [id], onDelete: Restrict)
+  lubeSales        LubeDailySale[]
+  nfrSales         NfrDailySale[]
+  digitalTerminals DailyDigitalTerminal[]
+
+  @@unique([stationId, businessDate])
+  @@map("daily_sheets")
+}
+
+model LubeProduct {
+  id            String  @id @default(cuid()) @db.VarChar(64)
+  stationId     String  @map("station_id") @db.VarChar(64)
+  skuCode       String  @map("sku_code") @db.VarChar(64)
+  canonicalName String  @map("canonical_name") @db.VarChar(120)
+  packSize      String? @map("pack_size") @db.VarChar(32)
+  unit          String  @default("pcs") @db.VarChar(16)
+  defaultRate   Decimal @map("default_rate") @db.Decimal(10, 2)
+  isActive      Boolean @default(true) @map("is_active")
+
+  station    Station         @relation(fields: [stationId], references: [id], onDelete: Restrict)
+  dailySales LubeDailySale[]
+
+  @@unique([stationId, skuCode])
+  @@map("lube_products")
+}
+
+model LubeDailySale {
+  id        String  @id @default(cuid()) @db.VarChar(64)
+  sheetId   String  @map("sheet_id") @db.VarChar(64)
+  productId String  @map("product_id") @db.VarChar(64)
+  opening   Decimal @db.Decimal(10, 2)
+  closing   Decimal @db.Decimal(10, 2)
+  rate      Decimal @db.Decimal(10, 2)
+
+  sheet   DailySheet  @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  product LubeProduct @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([sheetId, productId])
+  @@map("lube_daily_sales")
+}
+
+model NfrProduct {
+  id          String      @id @default(cuid()) @db.VarChar(64)
+  stationId   String      @map("station_id") @db.VarChar(64)
+  skuCode     String      @map("sku_code") @db.VarChar(64)
+  name        String      @db.VarChar(120) // "WATER", "COKE - 40", "COKE - 20", "BATTERY - 1", "BATTERY - 5"
+  category    NfrCategory @default(OTHER)
+  defaultRate Decimal     @map("default_rate") @db.Decimal(10, 2)
+  isActive    Boolean     @default(true) @map("is_active")
+
+  station    Station        @relation(fields: [stationId], references: [id], onDelete: Restrict)
+  dailySales NfrDailySale[]
+
+  @@unique([stationId, skuCode])
+  @@map("nfr_products")
+}
+
+model NfrDailySale {
+  id        String  @id @default(cuid()) @db.VarChar(64)
+  sheetId   String  @map("sheet_id") @db.VarChar(64)
+  productId String  @map("product_id") @db.VarChar(64)
+  opening   Decimal @db.Decimal(10, 2)
+  closing   Decimal @db.Decimal(10, 2)
+  saleQty   Decimal @map("sale_qty") @db.Decimal(10, 2)
+  rate      Decimal @db.Decimal(10, 2)
+  value     Decimal @db.Decimal(12, 2)
+
+  sheet   DailySheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  product NfrProduct @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([sheetId, productId])
+  @@map("nfr_daily_sales")
+}
+
+model DailyDigitalTerminal {
+  id       String                  @id @default(cuid()) @db.VarChar(64)
+  sheetId  String                  @map("sheet_id") @db.VarChar(64)
+  provider DigitalTerminalProvider
+  amount   Decimal                 @default(0) @db.Decimal(14, 2)
+
+  sheet DailySheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+
+  @@unique([sheetId, provider])
+  @@map("daily_digital_terminals")
+}
+
+model DailyFuelRollup {
+  id           String   @id @default(cuid()) @db.VarChar(64)
+  stationId    String   @map("station_id") @db.VarChar(64)
+  businessDate DateTime @map("business_date") @db.Date
+  fuelType     FuelType @map("fuel_type")
+  soldQty      Decimal  @map("sold_qty") @db.Decimal(12, 3)
+  testingQty   Decimal  @map("testing_qty") @db.Decimal(10, 3)
+  salesAmount  Decimal  @map("sales_amount") @db.Decimal(14, 2)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  station Station @relation(fields: [stationId], references: [id], onDelete: Cascade)
+
+  @@unique([stationId, businessDate, fuelType])
+  @@map("daily_fuel_rollups")
+}
+
+model DailyCaRollup {
+  id           String   @id @default(cuid()) @db.VarChar(64)
+  stationId    String   @map("station_id") @db.VarChar(64)
+  businessDate DateTime @map("business_date") @db.Date
+  caId         String   @map("ca_id") @db.VarChar(64)
+  totalQty     Decimal  @map("total_qty") @db.Decimal(12, 3)
+  salesAmount  Decimal  @map("sales_amount") @db.Decimal(14, 2)
+  cashDue      Decimal  @map("cash_due") @db.Decimal(14, 2)
+  cashDeposited Decimal @map("cash_deposited") @db.Decimal(14, 2)
+  variance     Decimal  @db.Decimal(14, 2)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  station Station  @relation(fields: [stationId], references: [id], onDelete: Cascade)
+  ca      Employee @relation(fields: [caId], references: [id], onDelete: Cascade)
+
+  @@unique([stationId, businessDate, caId])
+  @@map("daily_ca_rollups")
+}
+
+// ---------------------------------------------------------------------------
+// 10. Reminders, Daily Tasks, Uploads, Notifications & Audit Logs
+// ---------------------------------------------------------------------------
+
+model Reminder {
+  id          String             @id @default(cuid()) @db.VarChar(64)
+  stationId   String             @map("station_id") @db.VarChar(64)
+  assigneeId  String?            @map("assignee_id") @db.VarChar(64)
+  title       String             @db.VarChar(160)
+  description String?            @db.VarChar(500)
+  category    String             @db.VarChar(64)
+  dueDate     DateTime           @map("due_date") @db.Date
+  dueTime     String?            @map("due_time") @db.Char(5)
+  priority    ReminderPriority   @default(MEDIUM)
+  recurrence  ReminderRecurrence @default(NONE)
+  done        Boolean            @default(false)
+  createdAt   DateTime           @default(now()) @map("created_at") @db.DateTime(3)
+
+  station  Station   @relation(fields: [stationId], references: [id], onDelete: Cascade)
+  assignee Employee? @relation(fields: [assigneeId], references: [id], onDelete: SetNull)
+
+  @@index([stationId, dueDate, done])
+  @@map("reminders")
+}
+
+model DailyTask {
+  id           String    @id @default(cuid()) @db.VarChar(64)
+  stationId    String    @map("station_id") @db.VarChar(64)
+  assigneeId   String?   @map("assignee_id") @db.VarChar(64)
+  businessDate DateTime  @map("business_date") @db.Date
+  title        String    @db.VarChar(200)
+  dueTime      String?   @map("due_time") @db.Char(5)
+  done         Boolean   @default(false)
+  doneAt       DateTime? @map("done_at") @db.DateTime(3)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+
+  station  Station      @relation(fields: [stationId], references: [id], onDelete: Cascade)
+  assignee Employee?    @relation(fields: [assigneeId], references: [id], onDelete: SetNull)
+  updates  TaskUpdate[]
+
+  @@index([stationId, businessDate, assigneeId])
+  @@map("daily_tasks")
+}
+
+model TaskUpdate {
+  id          String   @id @default(cuid()) @db.VarChar(64)
+  taskId      String   @map("task_id") @db.VarChar(64)
+  comment     String?  @db.VarChar(500)
+  photoUrl    String?  @map("photo_url") @db.VarChar(512)
+  updatedById String   @map("updated_by_id") @db.VarChar(64)
+  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  task      DailyTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  updatedBy User      @relation(fields: [updatedById], references: [id], onDelete: Restrict)
+
+  @@index([taskId, createdAt])
+  @@map("task_updates")
+}
+
+model UploadBatch {
+  id           String            @id @default(cuid()) @db.VarChar(64)
+  stationId    String            @map("station_id") @db.VarChar(64)
+  category     String            @db.VarChar(64)
+  fileName     String            @map("file_name") @db.VarChar(255)
+  fileUrl      String?           @map("file_url") @db.VarChar(512)
+  kind         String            @db.VarChar(24) // CSV, Excel, PDF, Image
+  sizeKb       Int               @map("size_kb")
+  status       UploadBatchStatus @default(STAGED)
+  uploadedById String            @map("uploaded_by_id") @db.VarChar(64)
+  reviewedById String?           @map("reviewed_by_id") @db.VarChar(64)
+  reviewedAt   DateTime?         @map("reviewed_at") @db.DateTime(3)
+  createdAt    DateTime          @default(now()) @map("created_at") @db.DateTime(3)
+
+  station    Station          @relation(fields: [stationId], references: [id], onDelete: Restrict)
+  uploadedBy User             @relation("BatchUploadedBy", fields: [uploadedById], references: [id], onDelete: Restrict)
+  reviewedBy User?            @relation("BatchReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  rows       UploadBatchRow[]
+
+  @@index([stationId, status])
+  @@map("upload_batches")
+}
+
+model UploadBatchRow {
+  id               String          @id @default(cuid()) @db.VarChar(64)
+  batchId          String          @map("batch_id") @db.VarChar(64)
+  rowNum           Int             @map("row_num")
+  rawPayload       Json            @map("raw_payload")
+  validationStatus UploadRowStatus @map("validation_status")
+  errorMessage     String?         @map("error_message") @db.VarChar(500)
+
+  batch UploadBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@unique([batchId, rowNum])
+  @@map("upload_batch_rows")
+}
+
+model Notification {
+  id        String    @id @default(cuid()) @db.VarChar(64)
+  stationId String    @map("station_id") @db.VarChar(64)
+  userId    String?   @map("user_id") @db.VarChar(64) // NULL = station-wide broadcast
+  type      String    @db.VarChar(48)
+  title     String    @db.VarChar(255)
+  linkPath  String?   @map("link_path") @db.VarChar(160)
+  shiftCode String?   @map("shift_code") @db.VarChar(8)
+  readAt    DateTime? @map("read_at") @db.DateTime(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+
+  station Station @relation(fields: [stationId], references: [id], onDelete: Cascade)
+  user    User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([stationId, userId, readAt])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id          String   @id @default(cuid()) @db.VarChar(64)
+  stationId   String   @map("station_id") @db.VarChar(64)
+  actorId     String?  @map("actor_id") @db.VarChar(64)
+  entityType  String   @map("entity_type") @db.VarChar(64)
+  entityId    String   @map("entity_id") @db.VarChar(64)
+  action      String   @db.VarChar(64)
+  beforeState Json?    @map("before_state")
+  afterState  Json?    @map("after_state")
+  reason      String?  @db.VarChar(500)
+  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  station Station @relation(fields: [stationId], references: [id], onDelete: Restrict)
+  actor   User?   @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([stationId, entityType, entityId])
+  @@index([stationId, createdAt])
+  @@map("audit_logs")
+}
