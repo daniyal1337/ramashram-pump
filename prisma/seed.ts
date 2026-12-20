@@ -1,6 +1,7 @@
 import { loadEnvConfig } from "@next/env";
 import { PrismaMariaDb } from "@prisma/adapter-mariadb";
 import { PrismaClient } from "../src/generated/prisma/client";
+import { buildMariaDbPoolConfig } from "../src/server/db-config";
 import { hashPassword } from "../src/server/modules/auth/password";
 
 loadEnvConfig(process.cwd());
@@ -17,7 +18,7 @@ async function main() {
   }
   const initialPassword = seedPassword ?? "ChangeMe@123";
 
-  const prisma = new PrismaClient({ adapter: new PrismaMariaDb(url) });
+  const prisma = new PrismaClient({ adapter: new PrismaMariaDb(buildMariaDbPoolConfig(url)) });
 
   try {
     // 1. Station
