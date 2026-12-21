@@ -1,28 +1,19 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
-import { CalendarCheck, Plus, Search, UserRoundCheck, Users, Wallet } from "lucide-react";
+import { AlertTriangle, Plus, UserRoundCheck, Users, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "@/store/app-store";
 import { netSalary } from "@/lib/domain/calc";
 import { formatINR } from "@/lib/format";
-import {
-  Avatar,
-  Card,
-  DataTable,
-  Field,
-  Input,
-  NativeSelect,
-  PageHeader,
-  Pill,
-  Stat,
-} from "@/components/shared/kit";
+import { Field, Input, NativeSelect, PageHeader, Segmented, Stat } from "@/components/shared/kit";
+import { ShortageRegister } from "@/features/employees/ShortageRegister";
+import { StaffTables } from "@/features/employees/StaffTables";
 import { FormSheet } from "@/components/shared/FormSheet";
 import {
   EmployeeDocPicker,
-  initialDraftDocs,
-  toEmpDocuments,
+  initialDraftDoc,
+  toEmpDocument,
   type DraftDoc,
 } from "@/features/employees/EmployeeDocPicker";
 import { TODAY } from "@/data/mock";
@@ -31,8 +22,8 @@ import type { EmployeeRole } from "@/data/types";
 
 export function EmployeesView() {
   const s = useApp();
-  const [query, setQuery] = React.useState("");
-  const [role, setRole] = React.useState("All");
+  const [tab, setTab] = React.useState<"staff" | "shortage">("staff");
+  const month = TODAY.slice(0, 7);
   const [open, setOpen] = React.useState(false);
   const [name, setName] = React.useState("");
   const [empRole, setEmpRole] = React.useState<EmployeeRole>("CA");
@@ -40,12 +31,10 @@ export function EmployeesView() {
   const [phone, setPhone] = React.useState("");
   const [salary, setSalary] = React.useState("15000");
   const [address, setAddress] = React.useState("");
-  const [docs, setDocs] = React.useState<DraftDoc[]>(() => initialDraftDocs());
-  const rows = s.employees.filter(
-    (e) =>
-      (role === "All" || e.role === role) &&
-      `${e.name} ${e.empId} ${e.phone}`.toLowerCase().includes(query.toLowerCase()),
-  );
+  const [reference, setReference] = React.useState("");
+  const [doc, setDoc] = React.useState<DraftDoc>(() => initialDraftDoc());
+  // Show field errors only after the first submit attempt.
+  const [triedSubmit, setTriedSubmit] = React.useState(false);
   const payroll = s.employees
     .filter((e) => e.status !== "inactive")
     .reduce(
@@ -62,28 +51,47 @@ export function EmployeesView() {
         }),
       0,
     );
+  const monthShortage = s.shortages
+    .filter((x) => x.date.startsWith(month))
+    .reduce((a, x) => a + x.amount, 0);
+  const inactiveCount = s.employees.filter((e) => e.status === "inactive").length;
+
   const resetForm = () => {
     setName("");
     setPhone("");
     setAddress("");
+    setReference("");
     setSalary("15000");
     setEmpRole("CA");
     setDesignation("Customer Attendant");
-    setDocs(initialDraftDocs());
+    setDoc(initialDraftDoc());
+    setTriedSubmit(false);
   };
+  const errors = {
+    name: name.trim() ? null : "Enter the full name.",
+    salary: Number(salary) > 0 ? null : "Enter a salary above ₹0.",
+    designation: designation.trim() ? null : "Enter the designation.",
+    phone: /^[6-9]\d{9}$/.test(phone.replace(/\s+/g, ""))
+      ? null
+      : "Enter a valid 10-digit mobile number.",
+    address: address.trim() ? null : "Enter the address.",
+    reference: reference.trim() ? null : "Enter a reference name and phone.",
+    doc: doc.fileUrl ? null : "Upload the document.",
+  };
+  const show = (err: string | null) => (triedSubmit ? err : null);
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !phone.trim() || Number(salary) <= 0) {
-      toast.error("Enter employee name, phone and valid salary.");
+    setTriedSubmit(true);
+    const firstError = Object.values(errors).find(Boolean);
+    if (firstError) {
+      toast.error(`Fill all required fields. ${firstError}`);
       return;
     }
-    const documents = toEmpDocuments(docs, TODAY);
-    const uploadedCount = documents.filter((d) => d.fileUrl).length;
     s.addEmployee({
       name: name.trim(),
       role: empRole,
       designation: designation.trim() || empRole,
-      phone: phone.trim(),
+      phone: phone.replace(/\s+/g, ""),
       joined: TODAY,
       status: "active",
       monthlySalary: Number(salary),
@@ -94,15 +102,12 @@ export function EmployeesView() {
       incentives: 0,
       bonus: 0,
       salaryHistory: [],
-      documents,
+      documents: [toEmpDocument(doc, TODAY)],
       address: address.trim(),
+      reference: reference.trim(),
       shortageHistory: Array(10).fill(0),
     });
-    toast.success(
-      uploadedCount
-        ? `${name.trim()} added with ${uploadedCount} document${uploadedCount > 1 ? "s" : ""}`
-        : `${name.trim()} added to staff`,
-    );
+    toast.success(`${name.trim()} added with ${doc.name}`);
     setOpen(false);
     resetForm();
   };
@@ -118,7 +123,13 @@ export function EmployeesView() {
         }
       />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Total Staff" value={s.employees.length} icon={Users} tone="primary" />
+        <Stat
+          label="Total Staff"
+          value={s.employees.length - inactiveCount}
+          sub={inactiveCount ? `${inactiveCount} inactive` : "All active or on leave"}
+          icon={Users}
+          tone="primary"
+        />
         <Stat
           label="Active Today"
           value={s.employees.filter((e) => e.status === "active").length}
@@ -126,10 +137,11 @@ export function EmployeesView() {
           tone="success"
         />
         <Stat
-          label="Days Present Recorded"
-          value={s.employees.reduce((a, e) => a + e.daysPresent, 0)}
-          icon={CalendarCheck}
-          tone="accent"
+          label="Balance Shortage"
+          value={formatINR(monthShortage)}
+          sub={`${month} · all staff`}
+          icon={AlertTriangle}
+          tone="danger"
         />
         <Stat
           label="Net Payroll Payable"
@@ -139,109 +151,15 @@ export function EmployeesView() {
           tone="warning"
         />
       </div>
-      <Card>
-        <div className="flex flex-col gap-2 border-b p-3 sm:flex-row">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-3 size-4 text-muted-foreground" />
-            <Input
-              className="pl-9"
-              placeholder="Search name, employee ID or phone…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
-          <NativeSelect className="sm:w-44" value={role} onChange={(e) => setRole(e.target.value)}>
-            <option value="All">All roles</option>
-            <option>CA</option>
-            <option>Cashier</option>
-            <option>Manager</option>
-            <option>Supervisor</option>
-            <option>Other</option>
-          </NativeSelect>
-        </div>
-        <DataTable
-          rows={rows}
-          rowKey={(e) => e.id}
-          cols={[
-            {
-              key: "name",
-              head: "Employee",
-              cell: (e) => (
-                <Link href={`/employees/${e.id}`} className="flex items-center gap-2.5">
-                  <Avatar name={e.name} size="sm" />
-                  <span>
-                    <span className="block font-medium">{e.name}</span>
-                    <span className="block text-xs text-muted-foreground">
-                      {e.empId} · {e.designation}
-                    </span>
-                  </span>
-                </Link>
-              ),
-            },
-            { key: "role", head: "Role", cell: (e) => <Pill tone="primary">{e.role}</Pill> },
-            {
-              key: "attendance",
-              head: "Attendance",
-              cell: (e) => `${e.daysPresent}/30 days · ${e.leaves} leave`,
-            },
-            {
-              key: "docs",
-              head: "Documents",
-              cell: (e) => (
-                <Pill
-                  tone={e.documents.every((d) => d.status === "verified") ? "success" : "warning"}
-                >
-                  {e.documents.filter((d) => d.status === "verified").length}/{e.documents.length}{" "}
-                  verified
-                </Pill>
-              ),
-            },
-            {
-              key: "gross",
-              head: "Gross",
-              align: "right",
-              cell: (e) => formatINR(e.monthlySalary),
-            },
-            {
-              key: "net",
-              head: "Net payable",
-              align: "right",
-              cell: (e) => (
-                <b>
-                  {formatINR(
-                    netSalary({
-                      monthly: e.monthlySalary,
-                      daysInMonth: 30,
-                      daysPresent: e.daysPresent,
-                      incentives: e.incentives,
-                      bonus: e.bonus,
-                      advance: e.advance,
-                      deductions: e.deductions,
-                    }),
-                  )}
-                </b>
-              ),
-            },
-          ]}
-          mobile={(e) => (
-            <Link href={`/employees/${e.id}`} className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Avatar name={e.name} size="sm" />
-                <div>
-                  <div className="text-sm font-semibold">{e.name}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {e.designation} · {e.daysPresent}/30 days
-                  </div>
-                </div>
-              </div>
-              <div className="text-right">
-                <div className="num text-sm font-semibold">{formatINR(e.monthlySalary)}</div>
-                <Pill tone={e.status === "active" ? "success" : "warning"}>{e.status}</Pill>
-              </div>
-            </Link>
-          )}
-        />
-      </Card>
+      <Segmented
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: "staff", label: "Staff & Salary" },
+          { value: "shortage", label: "Balance Shortage Register" },
+        ]}
+      />
+      {tab === "shortage" ? <ShortageRegister /> : <StaffTables />}
       <FormSheet
         wide
         open={open}
@@ -250,7 +168,7 @@ export function EmployeesView() {
           if (!o) resetForm();
         }}
         title="Add Employee"
-        description="Create a staff record and upload PDF or image documents."
+        description="Create a staff record. All fields marked * are required."
         footer={
           <>
             <Button variant="outline" className="flex-1" onClick={() => setOpen(false)}>
@@ -262,12 +180,12 @@ export function EmployeesView() {
           </>
         }
       >
-        <form id="employee-form" onSubmit={submit} className="space-y-3.5">
-          <Field label="Full Name">
-            <Input value={name} onChange={(e) => setName(e.target.value)} />
+        <form id="employee-form" onSubmit={submit} noValidate className="space-y-3.5">
+          <Field label="Full Name" required error={show(errors.name)}>
+            <Input required value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Role">
+            <Field label="Role" required>
               <NativeSelect
                 value={empRole}
                 onChange={(e) => {
@@ -283,8 +201,9 @@ export function EmployeesView() {
                 <option>Other</option>
               </NativeSelect>
             </Field>
-            <Field label="Monthly Salary (₹)">
+            <Field label="Monthly Salary (₹)" required error={show(errors.salary)}>
               <Input
+                required
                 type="number"
                 min="1"
                 value={salary}
@@ -293,17 +212,42 @@ export function EmployeesView() {
             </Field>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Designation">
-              <Input value={designation} onChange={(e) => setDesignation(e.target.value)} />
+            <Field label="Designation" required error={show(errors.designation)}>
+              <Input
+                required
+                value={designation}
+                onChange={(e) => setDesignation(e.target.value)}
+              />
             </Field>
-            <Field label="Phone">
-              <Input value={phone} onChange={(e) => setPhone(e.target.value)} />
+            <Field label="Phone" required error={show(errors.phone)}>
+              <Input
+                required
+                type="tel"
+                inputMode="numeric"
+                maxLength={10}
+                placeholder="10-digit mobile"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value.replace(/\D/g, ""))}
+              />
             </Field>
           </div>
-          <Field label="Address">
-            <Input value={address} onChange={(e) => setAddress(e.target.value)} />
+          <Field label="Address" required error={show(errors.address)}>
+            <Input required value={address} onChange={(e) => setAddress(e.target.value)} />
           </Field>
-          <EmployeeDocPicker docs={docs} onChange={setDocs} />
+          <Field
+            label="Reference"
+            required
+            error={show(errors.reference)}
+            hint="Who referred or vouches for this person (name and phone)"
+          >
+            <Input
+              required
+              placeholder="e.g. Ramesh Kumar · 98765 43210"
+              value={reference}
+              onChange={(e) => setReference(e.target.value)}
+            />
+          </Field>
+          <EmployeeDocPicker doc={doc} onChange={setDoc} invalid={triedSubmit && !!errors.doc} />
         </form>
       </FormSheet>
     </div>

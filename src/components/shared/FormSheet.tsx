@@ -24,7 +24,7 @@ export function FormSheet({
   open: boolean;
   onOpenChange: (o: boolean) => void;
   title: string;
-  description?: string;
+  description?: string | undefined;
   children: React.ReactNode;
   footer?: React.ReactNode;
   wide?: boolean;

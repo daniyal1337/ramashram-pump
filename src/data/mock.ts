@@ -3,6 +3,9 @@
 import { addDays, istNow } from "@/lib/format";
 import { breakdownAmount } from "@/lib/domain/calc";
 import type {
+  DigitalChannel,
+  DigitalPayment,
+  ShortageEntry,
   Activity,
   Assignment,
   AuditEntry,
@@ -276,6 +279,8 @@ function emp(
     ),
   };
 }
+
+export const UNIFORM_ITEMS = ["Shirt", "Trousers", "Cap", "Jacket", "Shoes", "Full Set"] as const;
 
 export const EMPLOYEES: Employee[] = [
   ...NAMES_CA.map((n, i) => emp(i, n, "CA", "Customer Attendant", 14500 + (i % 3) * 500)),
@@ -826,6 +831,27 @@ export const DEPOSITS: CashDeposit[] = [];
 }
 
 export const HANDOVERS: CAHandover[] = [];
+
+/** Demo balance shortages for CAs from the 1st of this month to yesterday. */
+export const SHORTAGES: ShortageEntry[] = (() => {
+  const out: ShortageEntry[] = [];
+  const day = Number(TODAY.slice(8, 10));
+  const month = TODAY.slice(0, 7);
+  for (const e of EMPLOYEES.filter((x) => x.role === "CA")) {
+    for (let d = 1; d < day; d++) {
+      if (r() > 0.18) continue;
+      out.push({
+        id: `sh-${e.id}-${d}`,
+        employeeId: e.id,
+        date: `${month}-${String(d).padStart(2, "0")}`,
+        amount: Math.round(between(10, 900)),
+        source: "manual",
+        note: "Shift closing",
+      });
+    }
+  }
+  return out;
+})();
 
 export const DRAWER_TXNS: DrawerTxn[] = [
   {
@@ -1455,3 +1481,61 @@ export const TANK_HISTORY: TankHistory[] = TANKS.flatMap((tk) => {
 });
 
 export const DAY_CLOSE: DayClose = { closed: false, closedAt: null, closedBy: null };
+
+/**
+ * Demo digital payments: one total per shift and channel for the last 60 days,
+ * split from each day's UPI + card, plus today's shift-1 CA collections.
+ */
+export const DIGITAL_PAYMENTS: DigitalPayment[] = (() => {
+  const out: DigitalPayment[] = [];
+  const share: Record<DigitalChannel, number> = {
+    paytm: 0.6,
+    xtraPower: 0.13,
+    pinelabs: 0.23,
+    misc: 0.04,
+  };
+  const shiftEnd = ["14:00", "22:00", "06:00"] as const;
+  let n = 0;
+  for (const day of SALES_HISTORY) {
+    const digital = day.pay.upi + day.pay.card;
+    day.shifts.forEach((shiftAmt, si) => {
+      const shiftShare = shiftAmt / day.amount;
+      for (const ch of Object.keys(share) as DigitalChannel[]) {
+        const amount = Math.round(digital * shiftShare * share[ch] * between(0.8, 1.2));
+        if (amount <= 0) continue;
+        out.push({
+          id: `dp${++n}`,
+          date: day.date,
+          time: shiftEnd[si]!,
+          channel: ch,
+          amount,
+          shift: (si + 1) as ShiftId,
+          reference: `Settlement S${si + 1}`,
+          note: "Shift total",
+        });
+      }
+    });
+  }
+  for (const c of COLLECTIONS) {
+    const parts: Array<[DigitalChannel, number]> = [
+      ["paytm", Math.round(c.upi * 0.82)],
+      ["xtraPower", c.upi - Math.round(c.upi * 0.82)],
+      ["pinelabs", c.card],
+    ];
+    for (const [channel, amount] of parts) {
+      if (amount <= 0) continue;
+      out.push({
+        id: `dp${++n}`,
+        date: TODAY,
+        time: "14:00",
+        channel,
+        amount,
+        shift: c.shift,
+        caId: c.caId,
+        reference: "",
+        note: "CA collection",
+      });
+    }
+  }
+  return out;
+})();

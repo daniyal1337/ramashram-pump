@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ArrowRightLeft, Trash2, UserPlus } from "lucide-react";
+import { ArrowRightLeft, Banknote, Trash2, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "@/store/app-store";
 import { assignmentFor, employeeName } from "@/lib/domain/selectors";
@@ -20,6 +20,7 @@ import {
 } from "@/components/shared/kit";
 import { ForecourtMap } from "@/features/pumps/ForecourtMap";
 import { AssignSheet } from "@/features/pumps/AssignSheet";
+import { CASettlementSheet } from "@/features/pumps/CASettlementSheet";
 import { Button } from "@/components/ui/button";
 
 export function AssignView() {
@@ -31,13 +32,19 @@ export function AssignView() {
   const [fuelFilter, setFuelFilter] = React.useState<"all" | FuelType>("all");
   const [statusFilter, setStatusFilter] = React.useState<"all" | "assigned" | "unassigned">("all");
   const [sheetOpen, setSheetOpen] = React.useState(false);
-  const [pick, setPick] = React.useState<{ pump: number; side: Side; mode: "assign" | "handover" }>(
-    {
-      pump: 1,
-      side: "front",
-      mode: "assign",
-    },
-  );
+  const [pick, setPick] = React.useState<{
+    pump: number;
+    side: Side;
+    mode: "assign" | "handover" | "cash";
+  }>({
+    pump: 1,
+    side: "front",
+    mode: "assign",
+  });
+
+  const [settleId, setSettleId] = React.useState<string | null>(null);
+  const settling = s.handovers.find((h) => h.id === settleId) ?? null;
+  const openCount = s.handovers.filter((h) => !h.settlement).length;
 
   const cas = s.employees.filter((e) => e.role === "CA");
 
@@ -55,7 +62,11 @@ export function AssignView() {
       return true;
     });
 
-  const openAssign = (pump: number, side: Side, mode: "assign" | "handover" = "assign") => {
+  const openAssign = (
+    pump: number,
+    side: Side,
+    mode: "assign" | "handover" | "cash" = "assign",
+  ) => {
     setPick({ pump, side, mode });
     setSheetOpen(true);
   };
@@ -76,6 +87,19 @@ export function AssignView() {
                 { value: "table", label: "Assignment List" },
               ]}
             />
+            <Button
+              variant="outline"
+              onClick={() => {
+                const first = s.assignments.find((a) => a.shift === shift);
+                if (!first) {
+                  toast.error(`No CA is assigned in Shift ${shift} yet.`);
+                  return;
+                }
+                openAssign(first.pump, first.side, "cash");
+              }}
+            >
+              <Banknote className="mr-1.5 size-4" /> Cash Drop
+            </Button>
             <Button variant="outline" onClick={() => openAssign(1, "front", "handover")}>
               <ArrowRightLeft className="mr-1.5 size-4" /> Change CA (Handover)
             </Button>
@@ -232,6 +256,15 @@ export function AssignView() {
                     </Button>
                     {r.asg && (
                       <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openAssign(r.nozzle.pump, r.nozzle.side, "cash")}
+                      >
+                        <Banknote className="size-3.5" /> Cash
+                      </Button>
+                    )}
+                    {r.asg && (
+                      <Button
                         size="icon"
                         variant="ghost"
                         aria-label="Remove assignment"
@@ -257,7 +290,7 @@ export function AssignView() {
           title="CA Handovers & Meter Readings Today"
           subtitle={
             s.handovers.length
-              ? `${s.handovers.length} CA change${s.handovers.length > 1 ? "s" : ""} recorded with opening/closing meters`
+              ? `${s.handovers.length} CA change${s.handovers.length > 1 ? "s" : ""} · ${openCount} open · tap a row to close the outgoing CA's account`
               : "Tap Change CA on any assigned nozzle pair to note closing/opening meters and auto-calculate fuel"
           }
         />
@@ -265,7 +298,22 @@ export function AssignView() {
           <DataTable
             rows={s.handovers}
             rowKey={(h) => h.id}
+            onRow={(h) => setSettleId(h.id)}
             cols={[
+              {
+                key: "st",
+                head: "Status",
+                cell: (h) =>
+                  h.settlement ? (
+                    <Pill tone="success" dot>
+                      Closed · {h.settlement.accountType}
+                    </Pill>
+                  ) : (
+                    <Pill tone="warning" dot>
+                      Open
+                    </Pill>
+                  ),
+              },
               {
                 key: "sh",
                 head: "Shift / Time",
@@ -317,6 +365,23 @@ export function AssignView() {
                 align: "right",
                 cell: (h) => <b className="text-success">{formatINR(h.totalAmount)}</b>,
               },
+              {
+                key: "sh2",
+                head: "Shortage",
+                align: "right",
+                cell: (h) =>
+                  h.settlement ? (
+                    <b
+                      className={
+                        h.settlement.shortage > 0 ? "text-danger" : "text-muted-foreground"
+                      }
+                    >
+                      {h.settlement.shortage > 0 ? formatINR(h.settlement.shortage) : "—"}
+                    </b>
+                  ) : (
+                    <span className="text-xs text-primary underline">Close account</span>
+                  ),
+              },
             ]}
           />
         ) : (
@@ -353,6 +418,14 @@ export function AssignView() {
           ]}
         />
       </Card>
+
+      <CASettlementSheet
+        handover={settling}
+        open={settleId !== null}
+        onOpenChange={(o) => {
+          if (!o) setSettleId(null);
+        }}
+      />
 
       <AssignSheet
         open={sheetOpen}

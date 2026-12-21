@@ -14,6 +14,7 @@ export function CAMembersView() {
   const cas = s.employees.filter(
     (e) =>
       e.role === "CA" &&
+      e.status !== "inactive" &&
       `${e.name} ${e.empId} ${e.phone}`.toLowerCase().includes(query.toLowerCase()),
   );
   const active = casToday(s);
@@ -22,12 +23,12 @@ export function CAMembersView() {
     <div className="space-y-5">
       <PageHeader
         title="CA Members"
-        subtitle={`${s.employees.filter((e) => e.role === "CA").length} customer attendants · assignments and daily accountability`}
+        subtitle={`${s.employees.filter((e) => e.role === "CA" && e.status !== "inactive").length} customer attendants · assignments and daily accountability`}
       />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat
           label="Total CAs"
-          value={s.employees.filter((e) => e.role === "CA").length}
+          value={s.employees.filter((e) => e.role === "CA" && e.status !== "inactive").length}
           icon={UsersRound}
           tone="primary"
         />

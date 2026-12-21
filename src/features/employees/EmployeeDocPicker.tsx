@@ -1,18 +1,20 @@
 "use client";
 
 import * as React from "react";
-import { Eye, FileText, Image as ImageIcon, Plus, Trash2, Upload } from "lucide-react";
+import { Eye, FileText, Image as ImageIcon, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Input, Pill } from "@/components/shared/kit";
+import { NativeSelect, Pill } from "@/components/shared/kit";
+import { cn } from "@/lib/utils";
 import type { EmpDocument } from "@/data/types";
 
-export const DEFAULT_DOC_NAMES = [
-  "Photograph",
+/** Document types the single upload can be filed as. */
+export const DOC_TYPE_OPTIONS = [
   "Aadhaar Card",
+  "PAN Card",
+  "Driving Licence",
+  "Voter ID",
   "Address Proof",
-  "Appointment Letter",
-  "Police Verification",
 ] as const;
 
 const MAX_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -43,37 +45,37 @@ export interface DraftDoc {
   fileUrl?: string;
 }
 
-export function initialDraftDocs(): DraftDoc[] {
-  return DEFAULT_DOC_NAMES.map((name) => ({ name }));
+export function initialDraftDoc(): DraftDoc {
+  return { name: DOC_TYPE_OPTIONS[0] };
 }
 
-export function toEmpDocuments(drafts: DraftDoc[], uploadedOn: string): EmpDocument[] {
-  return drafts.map((d) =>
-    d.fileName && d.fileUrl
-      ? {
-          name: d.name,
-          status: "pending",
-          uploadedOn,
-          fileName: d.fileName,
-          fileType: d.fileType ?? "application/octet-stream",
-          fileSize: d.fileSize ?? 0,
-          fileUrl: d.fileUrl,
-        }
-      : { name: d.name, status: "missing", uploadedOn: null },
-  );
+export function toEmpDocument(draft: DraftDoc, uploadedOn: string): EmpDocument {
+  return draft.fileName && draft.fileUrl
+    ? {
+        name: draft.name,
+        status: "pending",
+        uploadedOn,
+        fileName: draft.fileName,
+        fileType: draft.fileType ?? "application/octet-stream",
+        fileSize: draft.fileSize ?? 0,
+        fileUrl: draft.fileUrl,
+      }
+    : { name: draft.name, status: "missing", uploadedOn: null };
 }
 
+/** One required document: pick its type, then attach a single PDF or image. */
 export function EmployeeDocPicker({
-  docs,
+  doc,
   onChange,
+  invalid,
 }: {
-  docs: DraftDoc[];
-  onChange: React.Dispatch<React.SetStateAction<DraftDoc[]>>;
+  doc: DraftDoc;
+  onChange: React.Dispatch<React.SetStateAction<DraftDoc>>;
+  invalid?: boolean;
 }) {
-  const [customName, setCustomName] = React.useState("");
-  const [preview, setPreview] = React.useState<DraftDoc | null>(null);
+  const [preview, setPreview] = React.useState(false);
 
-  const attach = (index: number, file: File | undefined) => {
+  const attach = (file: File | undefined) => {
     if (!file) return;
     if (!isAllowedDocFile(file)) {
       toast.error("Only PDF or image files (JPG, PNG, WEBP) are allowed.");
@@ -83,153 +85,139 @@ export function EmployeeDocPicker({
       toast.error("File must be 5 MB or smaller.");
       return;
     }
+    if (doc.fileUrl) URL.revokeObjectURL(doc.fileUrl);
     const fileUrl = URL.createObjectURL(file);
-    onChange((prev) =>
-      prev.map((d, i) =>
-        i === index
-          ? { ...d, fileName: file.name, fileType: file.type, fileSize: file.size, fileUrl }
-          : d,
-      ),
-    );
-    toast.success(`${docs[index]?.name ?? "Document"} attached`);
+    onChange((prev) => ({
+      ...prev,
+      fileName: file.name,
+      fileType: file.type,
+      fileSize: file.size,
+      fileUrl,
+    }));
+    toast.success(`${doc.name} attached`);
   };
 
-  const clearFile = (index: number) => {
-    onChange((prev) => prev.map((d, i) => (i === index ? { name: d.name } : d)));
+  const clearFile = () => {
+    if (doc.fileUrl) URL.revokeObjectURL(doc.fileUrl);
+    onChange((prev) => ({ name: prev.name }));
   };
 
-  const addCustom = () => {
-    const label = customName.trim();
-    if (!label) return;
-    if (docs.some((d) => d.name.toLowerCase() === label.toLowerCase())) {
-      toast.error("That document label is already listed.");
-      return;
-    }
-    onChange((prev) => [...prev, { name: label }]);
-    setCustomName("");
-  };
-
-  const uploadedCount = docs.filter((d) => d.fileUrl).length;
+  const pdf = isPdfFile(doc.fileType, doc.fileName);
 
   return (
-    <div className="space-y-2.5 rounded-xl border bg-muted/30 p-3">
+    <div
+      className={cn(
+        "space-y-2.5 rounded-xl border bg-muted/30 p-3",
+        invalid && !doc.fileUrl && "border-danger",
+      )}
+    >
       <div className="flex items-center justify-between gap-2">
         <div>
           <div className="text-xs font-semibold text-foreground">
-            Employee Documents (PDF or Image)
+            Employee Document<span className="ml-0.5 text-danger">*</span>
           </div>
           <div className="text-[11px] text-muted-foreground">
-            Accepted: PDF, JPG, PNG, WEBP · max 5 MB each
+            One file · PDF, JPG, PNG or WEBP · max 5 MB
           </div>
         </div>
-        <Pill tone={uploadedCount ? "success" : "muted"}>
-          {uploadedCount}/{docs.length} attached
+        <Pill tone={doc.fileUrl ? "success" : "muted"}>
+          {doc.fileUrl ? "Attached" : "Not attached"}
         </Pill>
       </div>
 
-      <div className="divide-y rounded-lg border bg-card">
-        {docs.map((doc, idx) => {
-          const pdf = isPdfFile(doc.fileType, doc.fileName);
-          return (
-            <div
-              key={doc.name}
-              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
-            >
-              <div className="flex min-w-0 items-center gap-2.5">
-                {doc.fileUrl && !pdf ? (
-                  <img
-                    src={doc.fileUrl}
-                    alt={doc.name}
-                    className="size-9 shrink-0 rounded border object-cover"
-                  />
-                ) : (
-                  <div className="grid size-9 shrink-0 place-items-center rounded border bg-muted text-muted-foreground">
-                    {doc.fileUrl ? (
-                      <FileText className="size-4 text-primary" />
-                    ) : (
-                      <ImageIcon className="size-4" />
-                    )}
-                  </div>
-                )}
-                <div className="min-w-0">
-                  <div className="text-xs font-medium text-foreground">{doc.name}</div>
-                  {doc.fileName ? (
-                    <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                      <span className="truncate max-w-[160px]">{doc.fileName}</span>
-                      <Pill tone={pdf ? "primary" : "accent"}>{pdf ? "PDF" : "Image"}</Pill>
-                      {doc.fileSize ? <span>{formatBytes(doc.fileSize)}</span> : null}
-                    </div>
-                  ) : (
-                    <div className="text-[11px] text-muted-foreground">
-                      Optional · upload PDF or photo
-                    </div>
-                  )}
-                </div>
-              </div>
+      <NativeSelect
+        aria-label="Document type"
+        className="h-9 text-xs"
+        value={doc.name}
+        onChange={(e) => {
+          const name = e.target.value;
+          onChange((prev) => ({ ...prev, name }));
+        }}
+      >
+        {DOC_TYPE_OPTIONS.map((o) => (
+          <option key={o}>{o}</option>
+        ))}
+      </NativeSelect>
 
-              <div className="flex items-center gap-1.5">
-                {doc.fileUrl && (
-                  <>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`Preview ${doc.name}`}
-                      onClick={() =>
-                        pdf
-                          ? window.open(doc.fileUrl, "_blank", "noopener,noreferrer")
-                          : setPreview(doc)
-                      }
-                    >
-                      <Eye className="size-3.5" />
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`Remove ${doc.name}`}
-                      onClick={() => clearFile(idx)}
-                    >
-                      <Trash2 className="size-3.5 text-danger" />
-                    </Button>
-                  </>
-                )}
-                <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs font-medium hover:bg-muted">
-                  <Upload className="size-3.5" />
-                  <span>{doc.fileUrl ? "Replace" : "Upload"}</span>
-                  <input
-                    type="file"
-                    accept="application/pdf,image/*"
-                    aria-label={`Upload ${doc.name}`}
-                    className="sr-only"
-                    onChange={(e) => {
-                      attach(idx, e.target.files?.[0]);
-                      e.target.value = "";
-                    }}
-                  />
-                </label>
-              </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {doc.fileUrl && !pdf ? (
+            <img
+              src={doc.fileUrl}
+              alt={doc.name}
+              className="size-9 shrink-0 rounded border object-cover"
+            />
+          ) : (
+            <div className="grid size-9 shrink-0 place-items-center rounded border bg-muted text-muted-foreground">
+              {doc.fileUrl ? (
+                <FileText className="size-4 text-primary" />
+              ) : (
+                <ImageIcon className="size-4" />
+              )}
             </div>
-          );
-        })}
+          )}
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-foreground">{doc.name}</div>
+            {doc.fileName ? (
+              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <span className="max-w-[160px] truncate">{doc.fileName}</span>
+                <Pill tone={pdf ? "primary" : "accent"}>{pdf ? "PDF" : "Image"}</Pill>
+                {doc.fileSize ? <span>{formatBytes(doc.fileSize)}</span> : null}
+              </div>
+            ) : (
+              <div className={cn("text-[11px]", invalid ? "text-danger" : "text-muted-foreground")}>
+                Required · upload a PDF or photo
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {doc.fileUrl && (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                aria-label={`Preview ${doc.name}`}
+                onClick={() =>
+                  pdf ? window.open(doc.fileUrl, "_blank", "noopener,noreferrer") : setPreview(true)
+                }
+              >
+                <Eye className="size-3.5" />
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                aria-label={`Remove ${doc.name}`}
+                onClick={clearFile}
+              >
+                <Trash2 className="size-3.5 text-danger" />
+              </Button>
+            </>
+          )}
+          <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs font-medium hover:bg-muted">
+            <Upload className="size-3.5" />
+            <span>{doc.fileUrl ? "Replace" : "Upload"}</span>
+            <input
+              type="file"
+              accept="application/pdf,image/*"
+              aria-label={`Upload ${doc.name}`}
+              className="sr-only"
+              onChange={(e) => {
+                attach(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+          </label>
+        </div>
       </div>
 
-      <div className="flex gap-2">
-        <Input
-          value={customName}
-          onChange={(e) => setCustomName(e.target.value)}
-          placeholder="Add another document (e.g. PAN Card, Driving Licence)…"
-          className="h-9 text-xs"
-        />
-        <Button type="button" size="sm" variant="outline" onClick={addCustom}>
-          <Plus className="size-3.5" /> Add
-        </Button>
-      </div>
-
-      {preview?.fileUrl && (
+      {preview && doc.fileUrl && (
         <div
           className="fixed inset-0 z-50 grid place-items-center bg-foreground/60 p-4"
-          onClick={() => setPreview(null)}
+          onClick={() => setPreview(false)}
         >
           <div
             className="max-w-lg rounded-xl border bg-card p-3 shadow-raised"
@@ -237,15 +225,15 @@ export function EmployeeDocPicker({
           >
             <div className="mb-2 flex items-center justify-between gap-2 text-sm font-semibold">
               <span>
-                {preview.name} · {preview.fileName}
+                {doc.name} · {doc.fileName}
               </span>
-              <Button type="button" size="sm" variant="outline" onClick={() => setPreview(null)}>
+              <Button type="button" size="sm" variant="outline" onClick={() => setPreview(false)}>
                 Close
               </Button>
             </div>
             <img
-              src={preview.fileUrl}
-              alt={preview.name}
+              src={doc.fileUrl}
+              alt={doc.name}
               className="max-h-[70vh] w-full rounded object-contain"
             />
           </div>

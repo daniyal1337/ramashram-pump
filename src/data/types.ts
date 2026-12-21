@@ -103,6 +103,97 @@ export interface CAHandover {
   totalLitres: number;
   totalAmount: number;
   note: string;
+  /** Pump photo taken with the camera at handover. */
+  photo?: Attachment;
+  /** The outgoing CA's account settlement; the handover is "open" until this is set. */
+  settlement?: CASettlement;
+}
+
+export type DigitalChannel = "paytm" | "xtraPower" | "pinelabs" | "misc";
+
+/** A digital (non-cash) payment received at the station. */
+export interface DigitalPayment {
+  id: string;
+  date: string; // YYYY-MM-DD
+  time: string; // HH:MM
+  channel: DigitalChannel;
+  amount: number;
+  shift?: ShiftId;
+  caId?: string;
+  reference: string;
+  note: string;
+}
+
+/** One day's balance shortage for an employee; positive = shortage, negative = excess. */
+export interface ShortageEntry {
+  id: string;
+  employeeId: string;
+  date: string; // YYYY-MM-DD
+  amount: number;
+  source: "settlement" | "manual";
+  note: string;
+  handoverId?: string;
+}
+
+/** A uniform given to an employee, either paid by the station or recovered from salary. */
+export interface UniformRecord {
+  id: string;
+  date: string; // YYYY-MM-DD
+  item: string;
+  qty: number;
+  amount: number;
+  mode: "paid" | "deducted";
+  note: string;
+}
+
+/** BA = Basic Account (fuel only); CA = Cashier Account (fuel plus lubes, credit and NFR). */
+export type CAAccountType = "BA" | "CA";
+
+/** Tank testing returns fuel to the tank; customer testing is measured into a customer's can. */
+export type TestingKind = "tank" | "customer";
+
+export interface SettlementTesting {
+  nozzleId: string;
+  kind: TestingKind;
+  qty: number; // litres
+}
+
+/** One customer's udhar in a Cashier Account closing; posted to Credit / Udhar. */
+export interface SettlementCreditLine {
+  customerId: string;
+  /** sale = udhar given (credit sale); recovery = udhar paid back. */
+  kind: "sale" | "recovery";
+  amount: number;
+  vehicle?: string;
+}
+
+export interface CASettlement {
+  accountType: CAAccountType;
+  /** Digital received per channel; `digital` is their total. */
+  digitalByChannel?: Record<DigitalChannel, number>;
+  /** Per-customer udhar; creditSales and creditRecovery are their totals. */
+  creditLines?: SettlementCreditLine[];
+  testing: SettlementTesting[];
+  /** Cash the CA already deposited during the shift (excludes the last balance deposit). */
+  cashDeposit: number;
+  digital: number;
+  /** Balance cash handed over at closing, counted by notes. */
+  cashPayable: number;
+  denominations: CashDenominations;
+  // Cashier Account only (0 for Basic Account)
+  lubricantSales: number;
+  creditRecovery: number;
+  creditSales: number;
+  nfrPuc: number;
+  nfrStore: number;
+  // Results at closing time
+  totalLitres: number;
+  salesAmount: number;
+  totalDue: number;
+  /** Positive = shortage (deducted from salary); negative = excess cash. */
+  shortage: number;
+  closedAt: string;
+  closedBy: string;
 }
 
 export type DenominationKey = 500 | 200 | 100 | 50 | 20 | 10 | 5 | 2 | 1;
@@ -148,6 +239,9 @@ export interface Employee {
   salaryHistory: SalaryPayment[];
   documents: EmpDocument[];
   address: string;
+  /** Person who referred or vouches for the employee (name and phone). */
+  reference?: string;
+  uniforms?: UniformRecord[];
   shortageHistory: number[]; // last 10 shifts, +excess / -shortage
 }
 

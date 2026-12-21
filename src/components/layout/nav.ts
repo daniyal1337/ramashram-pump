@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   Receipt,
   Settings,
+  Smartphone,
   Truck,
   Upload,
   UserCog,
@@ -88,6 +89,15 @@ export const NAV: NavItem[] = [
     icon: Banknote,
     group: "Money",
     roles: ["owner", "cashier", "ca"],
+  },
+  {
+    key: "digital",
+    label: "Digital Payments",
+    short: "Digital",
+    to: "/digital-payments",
+    icon: Smartphone,
+    group: "Money",
+    roles: ["owner", "manager", "cashier"],
   },
   {
     key: "credit",

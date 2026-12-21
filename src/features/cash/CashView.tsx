@@ -79,7 +79,7 @@ export function CashView() {
   const [dNote, setDNote] = React.useState("");
 
   // CA Deposit form state
-  const cas = s.employees.filter((e) => e.role === "CA");
+  const cas = s.employees.filter((e) => e.role === "CA" && e.status !== "inactive");
   const [depCa, setDepCa] = React.useState(s.role === "ca" ? s.caSelfId : (cas[0]?.id ?? "ca1"));
   const [depShift, setDepShift] = React.useState<ShiftId>(s.currentShift);
   const [depAmt, setDepAmt] = React.useState("");

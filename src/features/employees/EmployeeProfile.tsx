@@ -34,6 +34,7 @@ import {
 import { FormSheet } from "@/components/shared/FormSheet";
 import { formatBytes, isAllowedDocFile, isPdfFile } from "@/features/employees/EmployeeDocPicker";
 import { Button } from "@/components/ui/button";
+import { EmployeeLedgers } from "@/features/employees/EmployeeLedgers";
 import type { DocStatus, EmpDocument, Employee } from "@/data/types";
 
 export function EmployeeProfile({ employee }: { employee: Employee }) {
@@ -119,7 +120,16 @@ export function EmployeeProfile({ employee }: { employee: Employee }) {
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-lg font-semibold">{employee.name}</h2>
-                <Pill tone={employee.status === "active" ? "success" : "warning"} dot>
+                <Pill
+                  tone={
+                    employee.status === "active"
+                      ? "success"
+                      : employee.status === "inactive"
+                        ? "muted"
+                        : "warning"
+                  }
+                  dot
+                >
                   {employee.status}
                 </Pill>
               </div>
@@ -137,15 +147,38 @@ export function EmployeeProfile({ employee }: { employee: Employee }) {
           </div>
           {canManage && (
             <div className="flex flex-wrap gap-2">
+              {employee.status !== "inactive" && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    const next = employee.status === "active" ? "on-leave" : "active";
+                    s.updateEmployee(employee.id, { status: next });
+                    toast.success(`Status changed to ${next}`);
+                  }}
+                >
+                  {employee.status === "active" ? "Mark on leave" : "Mark active"}
+                </Button>
+              )}
               <Button
                 variant="outline"
+                className={employee.status === "inactive" ? "text-success" : "text-danger"}
                 onClick={() => {
-                  const next = employee.status === "active" ? "on-leave" : "active";
-                  s.updateEmployee(employee.id, { status: next });
-                  toast.success(`Status changed to ${next}`);
+                  if (employee.status === "inactive") {
+                    s.updateEmployee(employee.id, { status: "active" });
+                    toast.success(`${employee.name} is active again`);
+                    return;
+                  }
+                  if (
+                    !window.confirm(
+                      `Mark ${employee.name} as inactive? They will be hidden from assignments and payroll.`,
+                    )
+                  )
+                    return;
+                  s.updateEmployee(employee.id, { status: "inactive" });
+                  toast.success(`${employee.name} marked inactive`);
                 }}
               >
-                {employee.status === "active" ? "Mark on leave" : "Mark active"}
+                {employee.status === "inactive" ? "Reactivate" : "Make inactive"}
               </Button>
               <Button onClick={openPay}>
                 <Banknote className="size-4" /> Pay Salary
@@ -159,6 +192,7 @@ export function EmployeeProfile({ employee }: { employee: Employee }) {
           <span>
             {employee.daysPresent} days present · {employee.leaves} leaves
           </span>
+          {employee.reference && <span>Reference: {employee.reference}</span>}
         </div>
       </Card>
       {account && (
@@ -342,6 +376,7 @@ export function EmployeeProfile({ employee }: { employee: Employee }) {
           </div>
         </Card>
       </div>
+      <EmployeeLedgers employee={employee} canManage={canManage} />
       {employee.role === "CA" && (
         <div className="grid gap-4 lg:grid-cols-2">
           <Card>

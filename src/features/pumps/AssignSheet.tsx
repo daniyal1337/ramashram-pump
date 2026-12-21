@@ -2,14 +2,16 @@
 
 import * as React from "react";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowRight, ArrowRightLeft, Fuel, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowRight, ArrowRightLeft, Fuel, Trash2, Banknote } from "lucide-react";
 import { useApp } from "@/store/app-store";
 import { remainingTesting } from "@/lib/domain/station-rules";
 import { assignmentFor, effectiveNozzleOpening, employeeName } from "@/lib/domain/selectors";
 import { handoverNozzleCalc } from "@/lib/domain/calc";
 import { formatINR, formatL, formatMeter, istNow } from "@/lib/format";
-import type { ShiftId, Side } from "@/data/types";
+import type { Attachment, ShiftId, Side } from "@/data/types";
 import { FormSheet } from "@/components/shared/FormSheet";
+import { CameraCapture } from "@/components/shared/CameraCapture";
+import { CashDropPanel } from "@/features/pumps/CashDropPanel";
 import {
   Field,
   FuelTag,
@@ -35,20 +37,21 @@ export function AssignSheet({
   initialPump?: number;
   initialSide?: Side;
   initialShift?: ShiftId;
-  initialMode?: "assign" | "handover";
+  initialMode?: "assign" | "handover" | "cash";
 }) {
   const s = useApp();
   const cas = s.employees.filter((e) => e.role === "CA" && e.status === "active");
   const [pump, setPump] = React.useState(initialPump);
   const [side, setSide] = React.useState<Side>(initialSide);
   const [shift, setShift] = React.useState<ShiftId>(initialShift ?? s.currentShift);
-  const [mode, setMode] = React.useState<"assign" | "handover">(initialMode);
+  const [mode, setMode] = React.useState<"assign" | "handover" | "cash">(initialMode);
   const [caId, setCaId] = React.useState(cas[0]?.id ?? "ca1");
   const [start, setStart] = React.useState("06:00");
   const [end, setEnd] = React.useState("14:00");
   const [conflictMsg, setConflictMsg] = React.useState<string | null>(null);
   const [handoverTime, setHandoverTime] = React.useState(istNow().time);
   const [handoverNote, setHandoverNote] = React.useState("");
+  const [pumpPhoto, setPumpPhoto] = React.useState<Attachment | null>(null);
   const [meterInputs, setMeterInputs] = React.useState<
     Record<string, { opening: string; closing: string }>
   >({});
@@ -71,11 +74,12 @@ export function AssignSheet({
     setSide(initialSide);
     setShift(sh);
     const existing = assignmentFor(s, initialPump, initialSide, sh);
-    const nextMode: "assign" | "handover" =
-      existing && initialMode === "handover" ? "handover" : "assign";
+    const nextMode: "assign" | "handover" | "cash" =
+      existing && initialMode !== "assign" ? initialMode : "assign";
     setMode(nextMode);
     setHandoverTime(istNow().time);
     setHandoverNote("");
+    setPumpPhoto(null);
     initMeters(initialPump, initialSide, sh);
     if (existing) {
       const other = cas.find((c) => c.id !== existing.caId);
@@ -103,7 +107,7 @@ export function AssignSheet({
     setSide(nextSide);
     setShift(nextShift);
     const ex = assignmentFor(s, nextPump, nextSide, nextShift);
-    if (!ex && mode === "handover") setMode("assign");
+    if (!ex && mode !== "assign") setMode("assign");
     if (ex && mode === "handover" && caId === ex.caId) {
       const other = cas.find((c) => c.id !== ex.caId);
       if (other) setCaId(other.id);
@@ -173,6 +177,7 @@ export function AssignSheet({
       end,
       readings,
       note: handoverNote,
+      ...(pumpPhoto ? { photo: pumpPhoto } : {}),
     });
     if (!res.ok) {
       toast.error(res.error);
@@ -198,15 +203,26 @@ export function AssignSheet({
       title={
         mode === "handover" && existing
           ? "Change CA & Meter Handover"
-          : "Assign Customer Attendant (CA)"
+          : mode === "cash" && existing
+            ? "Mid-shift Cash Drop"
+            : "Assign Customer Attendant (CA)"
       }
       description={
-        mode === "handover" && existing
-          ? "Record closing readings for the outgoing CA. Those readings become the opening meters for the incoming CA and auto-calculate fuel sold."
+        mode !== "assign" && existing
+          ? undefined
           : "Assign a CA to a front or back nozzle pair for the selected shift."
       }
       footer={
-        mode === "handover" && existing ? (
+        mode === "cash" && existing ? (
+          <>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              Close
+            </Button>
+            <Button type="submit" form="cash-drop-form" className="flex-1">
+              <Banknote className="mr-1.5 size-4" /> Take Cash
+            </Button>
+          </>
+        ) : mode === "handover" && existing ? (
           <>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
@@ -246,6 +262,7 @@ export function AssignSheet({
             }}
             options={[
               { value: "handover", label: "Change CA (Meter Handover)" },
+              { value: "cash", label: "Cash Drop" },
               { value: "assign", label: "Edit Assignment" },
             ]}
           />
@@ -305,7 +322,17 @@ export function AssignSheet({
           </NativeSelect>
         </Field>
 
-        {mode === "handover" && existing ? (
+        {mode === "cash" && existing ? (
+          <CashDropPanel
+            key={`${existing.caId}-${shift}`}
+            formId="cash-drop-form"
+            caId={existing.caId}
+            pump={pump}
+            side={side}
+            shift={shift}
+            onSaved={() => {}}
+          />
+        ) : mode === "handover" && existing ? (
           <>
             <div className="flex items-center justify-between gap-2 rounded-xl border bg-accent-soft/45 px-3 py-2.5 text-xs">
               <div>
@@ -347,7 +374,7 @@ export function AssignSheet({
             <div className="space-y-2.5">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                 <Fuel className="size-3.5 text-primary" />
-                Nozzle Meter Readings (Outgoing Closing = Incoming Opening)
+                {employeeName(s, existing.caId)} Reading
               </div>
               {handoverPreview.map(
                 ({ nozzle, entry, opening, closing, valid, rate, litres, amount }) => (
@@ -445,6 +472,12 @@ export function AssignSheet({
                 </span>
               </div>
             </div>
+
+            <CameraCapture
+              label="Pump Photo (Optional)"
+              photo={pumpPhoto}
+              onChange={setPumpPhoto}
+            />
 
             <Field label="Handover Note (Optional)">
               <Textarea

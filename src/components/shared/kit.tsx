@@ -373,8 +373,10 @@ export function Field({
   error,
   children,
   className,
+  required,
 }: {
   label: string;
+  required?: boolean;
   hint?: React.ReactNode;
   error?: string | null;
   children: React.ReactNode;
@@ -382,7 +384,14 @@ export function Field({
 }) {
   return (
     <label className={cn("block", className)}>
-      <span className="mb-1 block text-xs font-medium text-foreground">{label}</span>
+      <span className="mb-1 block text-xs font-medium text-foreground">
+        {label}
+        {required && (
+          <span className="ml-0.5 text-danger" aria-hidden>
+            *
+          </span>
+        )}
+      </span>
       {children}
       {error ? (
         <span className="mt-1 block text-xs text-danger">{error}</span>

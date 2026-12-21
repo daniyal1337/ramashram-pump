@@ -39,7 +39,15 @@ import type {
 import { istNow } from "@/lib/format";
 import { handoverNozzleCalc } from "@/lib/domain/calc";
 import { remainingTesting, closingError } from "@/lib/domain/station-rules";
-import type { Attachment, CashDenominations as NoteCounts } from "@/data/types";
+import type {
+  Attachment,
+  CASettlement,
+  DigitalChannel,
+  DigitalPayment,
+  ShortageEntry,
+  UniformRecord,
+  CashDenominations as NoteCounts,
+} from "@/data/types";
 
 export interface AppData {
   role: Role;
@@ -61,6 +69,8 @@ export interface AppData {
   physicalCash: number | null;
   physicalDenominations: CashDenominations | null;
   testing: TestingEntry[];
+  shortages: ShortageEntry[];
+  digitalPayments: DigitalPayment[];
   audit: AuditEntry[];
   customers: CreditCustomer[];
   creditTxns: CreditTxn[];
@@ -97,6 +107,8 @@ function initial(): AppData {
     physicalCash: null,
     physicalDenominations: null,
     testing: c(M.TESTING),
+    shortages: c(M.SHORTAGES),
+    digitalPayments: c(M.DIGITAL_PAYMENTS),
     audit: c(M.AUDIT),
     customers: c(M.CUSTOMERS),
     creditTxns: c(M.CREDIT_TXNS),
@@ -111,6 +123,8 @@ function initial(): AppData {
     readNotifications: [],
   };
 }
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
 
 let seq = 1000;
 export const uid = (p: string) => `${p}${Date.now().toString(36)}-${++seq}`;
@@ -141,7 +155,21 @@ interface Actions {
     end: string;
     readings: Array<{ nozzleId: string; opening: number; closing: number }>;
     note?: string;
+    photo?: Attachment;
   }) => Result;
+  /** Records a day's shortage; a positive amount is added to salary deductions. */
+  addShortage: (e: Omit<ShortageEntry, "id">) => void;
+  removeShortage: (id: string) => void;
+  addDigitalPayment: (p: Omit<DigitalPayment, "id">) => void;
+  removeDigitalPayment: (id: string) => void;
+  /** "deducted" uniforms are added to salary deductions; "paid" ones are only recorded. */
+  addUniform: (employeeId: string, u: Omit<UniformRecord, "id">) => void;
+  removeUniform: (employeeId: string, id: string) => void;
+  /** Closes the outgoing CA's account for a handover. Shortage goes to salary deductions. */
+  settleHandover: (
+    handoverId: string,
+    settlement: Omit<CASettlement, "closedAt" | "closedBy">,
+  ) => Result;
   // readings
   setClosing: (nozzleId: string, shift: ShiftId, value: number | null) => Result;
   /** Applies every row, or none of them if one is refused. */
@@ -273,7 +301,7 @@ export const useApp = create<AppState>()((set, get) => ({
     return { ok: true };
   },
   unassign: (id) => set((s) => ({ assignments: s.assignments.filter((a) => a.id !== id) })),
-  handoverCA: ({ pump, side, shift, toCaId, time, end, readings, note }) => {
+  handoverCA: ({ pump, side, shift, toCaId, time, end, readings, note, photo }) => {
     const s = get();
     const existing = s.assignments.find(
       (x) => x.pump === pump && x.side === side && x.shift === shift,
@@ -336,6 +364,7 @@ export const useApp = create<AppState>()((set, get) => ({
       totalLitres,
       totalAmount,
       note: note?.trim() ?? "",
+      ...(photo ? { photo } : {}),
     };
     const fromName = s.employees.find((e) => e.id === existing.caId)?.name ?? "CA";
     const toName = s.employees.find((e) => e.id === toCaId)?.name ?? "CA";
@@ -448,6 +477,153 @@ export const useApp = create<AppState>()((set, get) => ({
       "/sales",
     );
   },
+  settleHandover: (handoverId, settlement) => {
+    const s = get();
+    const h = s.handovers.find((x) => x.id === handoverId);
+    if (!h) return { ok: false, error: "Handover not found." };
+    if (h.settlement) return { ok: false, error: "This account is already closed." };
+    const by = roleName(s.role);
+    const closed: CASettlement = { ...settlement, closedAt: istNow().iso, closedBy: by };
+    const caName = s.employees.find((e) => e.id === h.fromCaId)?.name ?? h.fromCaId;
+    set((st) => ({
+      handovers: st.handovers.map((x) => (x.id === handoverId ? { ...x, settlement: closed } : x)),
+      shortages:
+        settlement.shortage !== 0
+          ? [
+              ...st.shortages,
+              {
+                id: uid("sh"),
+                employeeId: h.fromCaId,
+                date: closed.closedAt.slice(0, 10),
+                amount: settlement.shortage,
+                source: "settlement" as const,
+                note: `Pump ${h.pump} ${h.side} · S${h.shift} · ${settlement.accountType}`,
+                handoverId: h.id,
+              },
+            ]
+          : st.shortages,
+      employees:
+        settlement.shortage > 0
+          ? st.employees.map((e) =>
+              e.id === h.fromCaId
+                ? { ...e, deductions: Math.round((e.deductions + settlement.shortage) * 100) / 100 }
+                : e,
+            )
+          : st.employees,
+    }));
+    // Record any digital money beyond what was already logged for this CA and shift,
+    // so the Digital Payments page matches the closing.
+    const day = closed.closedAt.slice(0, 10);
+    for (const [channel, entered] of Object.entries(settlement.digitalByChannel ?? {}) as Array<
+      [DigitalChannel, number]
+    >) {
+      const recorded = get()
+        .digitalPayments.filter(
+          (p) =>
+            p.caId === h.fromCaId && p.shift === h.shift && p.date === day && p.channel === channel,
+        )
+        .reduce((a, p) => a + p.amount, 0);
+      const extra = round2(entered - recorded);
+      if (extra > 0)
+        get().addDigitalPayment({
+          date: day,
+          time: closed.closedAt.slice(11, 16),
+          channel,
+          amount: extra,
+          shift: h.shift,
+          caId: h.fromCaId,
+          reference: "",
+          note: `${caName} account closing`,
+        });
+    }
+    for (const line of settlement.creditLines ?? []) {
+      get().addCreditTxn({
+        customerId: line.customerId,
+        date: closed.closedAt.slice(0, 10),
+        kind: line.kind === "sale" ? "purchase" : "payment",
+        amount: line.amount,
+        caId: h.fromCaId,
+        pump: h.pump,
+        shift: h.shift,
+        // Not "Cash": that cash reaches the drawer through the CA's balance cash below.
+        ...(line.kind === "recovery" ? { method: "Cash via CA" } : {}),
+        ...(line.vehicle ? { vehicle: line.vehicle } : {}),
+        note: `${caName} account closing · Pump ${h.pump} S${h.shift}`,
+      });
+    }
+    if (settlement.cashPayable > 0)
+      get().addDrawerTxn({
+        type: "ca-cash",
+        amount: settlement.cashPayable,
+        note: `Balance cash from ${caName} · Pump ${h.pump} ${h.side} · S${h.shift}`,
+        by,
+        denominations: settlement.denominations,
+      });
+    get().log(
+      "deposit",
+      settlement.shortage > 0
+        ? `${caName} account closed · shortage ₹${settlement.shortage.toLocaleString("en-IN")} added to salary deductions`
+        : `${caName} account closed${settlement.shortage < 0 ? ` · excess ₹${(-settlement.shortage).toLocaleString("en-IN")}` : ""}`,
+      "/assign",
+    );
+    return { ok: true };
+  },
+  addShortage: (e) =>
+    set((st) => ({
+      shortages: [...st.shortages, { ...e, id: uid("sh") }],
+      employees:
+        e.amount > 0
+          ? st.employees.map((x) =>
+              x.id === e.employeeId ? { ...x, deductions: round2(x.deductions + e.amount) } : x,
+            )
+          : st.employees,
+    })),
+  removeShortage: (id) =>
+    set((st) => {
+      const e = st.shortages.find((x) => x.id === id);
+      if (!e) return {};
+      return {
+        shortages: st.shortages.filter((x) => x.id !== id),
+        employees:
+          e.amount > 0
+            ? st.employees.map((x) =>
+                x.id === e.employeeId
+                  ? { ...x, deductions: Math.max(0, round2(x.deductions - e.amount)) }
+                  : x,
+              )
+            : st.employees,
+      };
+    }),
+  addDigitalPayment: (p) =>
+    set((st) => ({ digitalPayments: [...st.digitalPayments, { ...p, id: uid("dp") }] })),
+  removeDigitalPayment: (id) =>
+    set((st) => ({ digitalPayments: st.digitalPayments.filter((x) => x.id !== id) })),
+  addUniform: (employeeId, u) =>
+    set((st) => ({
+      employees: st.employees.map((x) =>
+        x.id === employeeId
+          ? {
+              ...x,
+              uniforms: [...(x.uniforms ?? []), { ...u, id: uid("u") }],
+              deductions: u.mode === "deducted" ? round2(x.deductions + u.amount) : x.deductions,
+            }
+          : x,
+      ),
+    })),
+  removeUniform: (employeeId, id) =>
+    set((st) => ({
+      employees: st.employees.map((x) => {
+        if (x.id !== employeeId) return x;
+        const u = x.uniforms?.find((y) => y.id === id);
+        if (!u) return x;
+        return {
+          ...x,
+          uniforms: (x.uniforms ?? []).filter((y) => y.id !== id),
+          deductions:
+            u.mode === "deducted" ? Math.max(0, round2(x.deductions - u.amount)) : x.deductions,
+        };
+      }),
+    })),
   addTesting: (t) =>
     set((s) => ({ testing: [...s.testing, { ...t, id: uid("t"), time: istNow().iso }] })),
   setCollection: (caId, shift, patch) =>
