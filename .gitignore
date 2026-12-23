@@ -27,3 +27,8 @@ logs
 .DS_Store
 *.suo
 *.sw?
+
+# Local Antigravity rules, skills & cheatsheet (personal only)
+GEMINI.md
+.agents/
+ANTIGRAVITY_CHEATSHEET.md

@@ -35,7 +35,7 @@ export function buildMariaDbPoolConfig(databaseUrl: string) {
     user: decodeURIComponent(parsed.username),
     password: decodeURIComponent(parsed.password),
     ...(database ? { database } : {}),
-    connectionLimit: 10,
+    connectionLimit: 3,
     connectTimeout: 15000,
     acquireTimeout: 15000,
     ...(useTls ? { ssl: { minVersion: "TLSv1.2" as const, rejectUnauthorized: true } } : {}),

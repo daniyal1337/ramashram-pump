@@ -260,6 +260,20 @@ async function main() {
       });
     }
 
+    // 7b. Default Fuel Supplier (dummy starter record for tanker deliveries)
+    await prisma.supplier.upsert({
+      where: { id: "sup_iocl_001" },
+      update: {},
+      create: {
+        id: "sup_iocl_001",
+        stationId: station.id,
+        name: "Indian Oil Corporation Ltd (IOCL)",
+        contact: "Depot Manager",
+        phone: "9876543210",
+        type: "FUEL",
+      },
+    });
+
     // 8. Seed Employees + 4 Role Accounts (`OWNER`, `MANAGER`, `CASHIER`, `CA`)
     const today = new Date("2025-02-19T00:00:00.000Z");
     const staff = [
