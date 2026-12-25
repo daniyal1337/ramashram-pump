@@ -13,11 +13,15 @@ import {
   ValidationError,
 } from "@/server/utils/errors";
 import {
+  daysOfStock,
   deliveryFits,
   fillPercent,
   netSale,
+  recommendedRefill,
+  refillPriority,
   stockVariation,
   tankAvailable,
+  type RefillPriority,
 } from "@/lib/domain/calc";
 import type {
   CreateFuelDeliveryInput,
@@ -91,19 +95,66 @@ async function computeCurrentBookStock(db: DbLike, tankId: string, openingStockL
         openingMeter: true,
         closingMeter: true,
         testingQty: true,
+        shiftInstance: { select: { businessDate: true } },
       },
     }),
   ]);
 
   const totalDeliveredLitres = round2(toNumber(deliveriesAgg._sum.qtyLitres));
   const totalNetSoldLitres = sumNetSoldFromReadings(readings);
+  const totalTestingLitres = round2(
+    readings.reduce((sum, r) => sum + toNumber(r.testingQty), 0),
+  );
+  const distinctDays = new Set(
+    readings.map((r) => r.shiftInstance.businessDate.toISOString().slice(0, 10)),
+  ).size;
+  const avgDailyLitres = distinctDays > 0 ? round2(totalNetSoldLitres / distinctDays) : 0;
+
   const bookStockLitres = computeTankBookStock(
     openingStockLitres,
     totalDeliveredLitres,
     totalNetSoldLitres,
   );
 
-  return { totalDeliveredLitres, totalNetSoldLitres, bookStockLitres };
+  return {
+    totalDeliveredLitres,
+    totalNetSoldLitres,
+    totalTestingLitres,
+    avgDailyLitres,
+    bookStockLitres,
+  };
+}
+
+function enrichTankMetrics(
+  capacity: number,
+  minAlert: number,
+  stock: Awaited<ReturnType<typeof computeCurrentBookStock>>,
+) {
+  const availableLitres = round2(tankAvailable(capacity, stock.bookStockLitres));
+  const pct = round2(fillPercent(capacity, stock.bookStockLitres));
+  const rawDays = daysOfStock(stock.bookStockLitres, stock.avgDailyLitres);
+  const estDaysRemaining = Number.isFinite(rawDays) ? round2(rawDays) : null;
+  const priority: RefillPriority = refillPriority(
+    stock.bookStockLitres,
+    minAlert,
+    rawDays,
+  );
+  const recommendedRefillLitres = recommendedRefill(capacity, stock.bookStockLitres);
+  const isLowStock = stock.bookStockLitres <= minAlert;
+
+  return {
+    totalDeliveredLitres: stock.totalDeliveredLitres,
+    totalNetSoldLitres: stock.totalNetSoldLitres,
+    totalTestingLitres: stock.totalTestingLitres,
+    avgDailyLitres: stock.avgDailyLitres,
+    bookStockLitres: stock.bookStockLitres,
+    availableLitres,
+    fillPercent: pct,
+    estDaysRemaining,
+    priority,
+    recommendedRefillLitres,
+    isLowStock,
+  };
 }
 
 export async function listTanks(ctx: AuthContext) {
@@ -151,12 +202,7 @@ export async function listTanks(ctx: AuthContext) {
         openingStockLitres: opening,
         minAlertLitres: minAlert,
         lastDeliveryDate: tank.lastDeliveryDate,
-        totalDeliveredLitres: stock.totalDeliveredLitres,
-        totalNetSoldLitres: stock.totalNetSoldLitres,
-        bookStockLitres: stock.bookStockLitres,
-        availableLitres: round2(tankAvailable(capacity, stock.bookStockLitres)),
-        fillPercent: round2(fillPercent(capacity, stock.bookStockLitres)),
-        isLowStock: stock.bookStockLitres <= minAlert,
+        ...enrichTankMetrics(capacity, minAlert, stock),
         latestDelivery: tank.deliveries[0] ?? null,
         latestDip: tank.dips[0] ?? null,
       };
@@ -164,6 +210,66 @@ export async function listTanks(ctx: AuthContext) {
   );
 
   return results;
+}
+
+const PRIORITY_RANK: Readonly<Record<RefillPriority, number>> = {
+  Critical: 0,
+  High: 1,
+  Medium: 2,
+  Low: 3,
+};
+
+export async function getStockOverview(ctx: AuthContext) {
+  const tanks = await listTanks(ctx);
+
+  const totalCapacityLitres = round2(
+    tanks.reduce((sum, t) => sum + t.capacityLitres, 0),
+  );
+  const totalBookStockLitres = round2(
+    tanks.reduce((sum, t) => sum + t.bookStockLitres, 0),
+  );
+  const totalFreeCapacityLitres = round2(
+    tanks.reduce((sum, t) => sum + t.availableLitres, 0),
+  );
+  const lowStockCount = tanks.filter((t) => t.isLowStock).length;
+
+  const lowest = tanks.reduce<(typeof tanks)[number] | null>(
+    (min, t) => (min === null || t.bookStockLitres < min.bookStockLitres ? t : min),
+    null,
+  );
+
+  const refillQueue = [...tanks].sort((a, b) => {
+    const rankDiff = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
+    if (rankDiff !== 0) return rankDiff;
+    const daysA = a.estDaysRemaining ?? Number.POSITIVE_INFINITY;
+    const daysB = b.estDaysRemaining ?? Number.POSITIVE_INFINITY;
+    return daysA - daysB;
+  });
+
+  return {
+    summary: {
+      tankCount: tanks.length,
+      totalCapacityLitres,
+      totalBookStockLitres,
+      totalFreeCapacityLitres,
+      overallFillPercent: round2(
+        fillPercent(totalCapacityLitres, totalBookStockLitres),
+      ),
+      lowStockCount,
+      lowestStockTank: lowest
+        ? {
+            id: lowest.id,
+            code: lowest.code,
+            name: lowest.name,
+            fuelType: lowest.fuelType,
+            bookStockLitres: lowest.bookStockLitres,
+            estDaysRemaining: lowest.estDaysRemaining,
+          }
+        : null,
+    },
+    tanks,
+    refillQueue,
+  };
 }
 
 export async function getTankById(ctx: AuthContext, tankId: string) {
@@ -210,12 +316,7 @@ export async function getTankById(ctx: AuthContext, tankId: string) {
     openingStockLitres: opening,
     minAlertLitres: minAlert,
     lastDeliveryDate: tank.lastDeliveryDate,
-    totalDeliveredLitres: stock.totalDeliveredLitres,
-    totalNetSoldLitres: stock.totalNetSoldLitres,
-    bookStockLitres: stock.bookStockLitres,
-    availableLitres: round2(tankAvailable(capacity, stock.bookStockLitres)),
-    fillPercent: round2(fillPercent(capacity, stock.bookStockLitres)),
-    isLowStock: stock.bookStockLitres <= minAlert,
+    ...enrichTankMetrics(capacity, minAlert, stock),
     deliveries: tank.deliveries,
     dips: tank.dips,
   };

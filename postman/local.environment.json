@@ -1,0 +1,73 @@
+{
+  "id": "ramashram-local-env",
+  "name": "Ramashram Local",
+  "values": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "email",
+      "value": "owner@ramashram.local",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "password",
+      "value": "ChangeMe@123",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "businessDate",
+      "value": "2026-12-25",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "shiftNumber",
+      "value": "2",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "pumpId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "caId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "incomingCaId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "nozzleId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "assignmentId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "newAssignmentId",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    }
+  ]
+}
+

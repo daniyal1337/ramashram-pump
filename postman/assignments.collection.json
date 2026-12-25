@@ -1,0 +1,286 @@
+{
+  "info": {
+    "name": "Ramashram - Assignments Module",
+    "description": "End-to-end API tests for Assign CA, Mid-Shift Handovers, and Cash Drops.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Auth Login",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Response has ok: true', function () {",
+              "  var json = pm.response.json();",
+              "  pm.expect(json.ok).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "auth", "login"]
+        }
+      }
+    },
+    {
+      "name": "2. GET Assignments Overview",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "var json = pm.response.json();",
+              "pm.test('Envelope ok is true', function () {",
+              "  pm.expect(json.ok).to.eql(true);",
+              "});",
+              "pm.test('Overview has summary, fuelRates, tanks, pumps, nozzleList', function () {",
+              "  pm.expect(json.data).to.have.property('summary');",
+              "  pm.expect(json.data).to.have.property('fuelRates');",
+              "  pm.expect(json.data).to.have.property('tanks');",
+              "  pm.expect(json.data).to.have.property('pumps');",
+              "  pm.expect(json.data).to.have.property('nozzleList');",
+              "  pm.expect(json.data).to.have.property('handoversToday');",
+              "  pm.expect(json.data).to.have.property('historyToday');",
+              "  pm.expect(json.data).to.have.property('filterOptions');",
+              "});",
+              "if (json.data && json.data.filterOptions) {",
+              "  if (json.data.filterOptions.pumps && json.data.filterOptions.pumps.length > 0) {",
+              "    pm.environment.set('pumpId', json.data.filterOptions.pumps[0].id);",
+              "  }",
+              "  if (json.data.filterOptions.cas && json.data.filterOptions.cas.length > 0) {",
+              "    pm.environment.set('caId', json.data.filterOptions.cas[0].id);",
+              "  }",
+              "  if (json.data.filterOptions.cas && json.data.filterOptions.cas.length > 1) {",
+              "    pm.environment.set('incomingCaId', json.data.filterOptions.cas[1].id);",
+              "  }",
+              "}",
+              "if (json.data && json.data.pumps && json.data.pumps.length > 0) {",
+              "  var firstActivePump = json.data.pumps.find(function (p) { return p.status !== 'MAINTENANCE' && p.pairs && p.pairs.length > 0; });",
+              "  if (firstActivePump) {",
+              "    var frontPair = firstActivePump.pairs.find(function (pr) { return pr.side === 'FRONT'; });",
+              "    if (frontPair && frontPair.nozzles && frontPair.nozzles.length > 0) {",
+              "      pm.environment.set('pumpId', firstActivePump.id);",
+              "      pm.environment.set('nozzleId', frontPair.nozzles[0].id);",
+              "    }",
+              "  }",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/api/assignments/overview?shiftNumber={{shiftNumber}}&businessDate={{businessDate}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "assignments", "overview"],
+          "query": [
+            { "key": "shiftNumber", "value": "{{shiftNumber}}" },
+            { "key": "businessDate", "value": "{{businessDate}}" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "3. POST Assign CA to Pair",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 201', function () {",
+              "  pm.response.to.have.status(201);",
+              "});",
+              "var json = pm.response.json();",
+              "pm.test('Returns created assignments', function () {",
+              "  pm.expect(json.ok).to.eql(true);",
+              "  pm.expect(json.data.assignments).to.be.an('array').that.is.not.empty;",
+              "});",
+              "if (json.data && json.data.assignments && json.data.assignments.length > 0) {",
+              "  pm.environment.set('assignmentId', json.data.assignments[0].id);",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"pumpId\": \"{{pumpId}}\",\n  \"side\": \"FRONT\",\n  \"caId\": \"{{caId}}\",\n  \"shiftNumber\": {{shiftNumber}},\n  \"businessDate\": \"{{businessDate}}\",\n  \"startTime\": \"14:00\",\n  \"endTime\": \"22:00\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/assignments",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "assignments"]
+        }
+      }
+    },
+    {
+      "name": "4. PUT Update Pair Assignment",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "var json = pm.response.json();",
+              "pm.test('Pair assignment updated', function () {",
+              "  pm.expect(json.ok).to.eql(true);",
+              "  pm.expect(json.data.side).to.eql('FRONT');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"pumpId\": \"{{pumpId}}\",\n  \"side\": \"FRONT\",\n  \"caId\": \"{{caId}}\",\n  \"shiftNumber\": {{shiftNumber}},\n  \"businessDate\": \"{{businessDate}}\",\n  \"startTime\": \"14:00\",\n  \"endTime\": \"21:30\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/assignments/pair",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "assignments", "pair"]
+        }
+      }
+    },
+    {
+      "name": "5. POST Mid-Shift Cash Drop",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 201', function () {",
+              "  pm.response.to.have.status(201);",
+              "});",
+              "var json = pm.response.json();",
+              "pm.test('Server computes cash drop totals', function () {",
+              "  pm.expect(json.ok).to.eql(true);",
+              "  pm.expect(json.data.totalPieces).to.eql(6);",
+              "  pm.expect(json.data.amount).to.eql(1600);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"caId\": \"{{caId}}\",\n  \"shiftNumber\": {{shiftNumber}},\n  \"businessDate\": \"{{businessDate}}\",\n  \"denominations\": {\n    \"500\": 2,\n    \"200\": 2,\n    \"100\": 2\n  },\n  \"remarks\": \"Postman CLI test drop\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/assignments/cash-drop",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "assignments", "cash-drop"]
+        }
+      }
+    },
+    {
+      "name": "6. GET Cash Drops List",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "var json = pm.response.json();",
+              "pm.test('Returns alreadyDeposited and drops list', function () {",
+              "  pm.expect(json.ok).to.eql(true);",
+              "  pm.expect(json.data).to.have.property('alreadyDeposited');",
+              "  pm.expect(json.data.drops).to.be.an('array');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/api/assignments/cash-drops?caId={{caId}}&shiftNumber={{shiftNumber}}&businessDate={{businessDate}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "assignments", "cash-drops"],
+          "query": [
+            { "key": "caId", "value": "{{caId}}" },
+            { "key": "shiftNumber", "value": "{{shiftNumber}}" },
+            { "key": "businessDate", "value": "{{businessDate}}" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "7. DELETE Assignment",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "var json = pm.response.json();",
+              "pm.test('Assignment cancelled', function () {",
+              "  pm.expect(json.ok).to.eql(true);",
+              "  pm.expect(json.data.status).to.eql('CANCELLED');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "url": {
+          "raw": "{{baseUrl}}/api/assignments/{{assignmentId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "assignments", "{{assignmentId}}"]
+        }
+      }
+    }
+  ]
+}
