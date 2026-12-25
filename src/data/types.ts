@@ -266,6 +266,10 @@ export interface CashDeposit {
   remarks: string;
   status: DepositStatus;
   denominations?: CashDenominations;
+  /** Unique receipt number for a mid-shift cash drop, e.g. "CD-261225-003". */
+  dropNo?: string;
+  pump?: number;
+  side?: Side;
 }
 
 export type DrawerTxnType =
@@ -479,6 +483,19 @@ export interface BusinessSettings {
   gstin: string;
   dealerCode: string;
   oilCompany: string;
+}
+
+/** Start-of-day checklist: prices confirmed, then opening dip of every tank. */
+export interface DayStart {
+  date: string; // YYYY-MM-DD the checklist belongs to
+  pricesAt: string | null;
+  pricesBy: string | null;
+  /** Price before today's update, per fuel, for the change shown on the dashboard. */
+  previousPrices: Record<FuelType, number> | null;
+  dipsAt: string | null;
+  dipsBy: string | null;
+  /** Opening dip vs book stock at the time it was taken (L), per tank. */
+  dipVariation: Partial<Record<TankId, number>>;
 }
 
 export interface DayClose {

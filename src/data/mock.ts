@@ -17,6 +17,7 @@ import type {
   CreditTxn,
   DailyTask,
   DayClose,
+  DayStart,
   DrawerTxn,
   Employee,
   EmpDocument,
@@ -770,6 +771,9 @@ export const COLLECTIONS: CACollection[] = [];
 export const DEPOSITS: CashDeposit[] = [];
 {
   let did = 0;
+  let dropSeq = 0;
+  const dropNo = () =>
+    `CD-${TODAY.slice(2, 4)}${TODAY.slice(5, 7)}${TODAY.slice(8, 10)}-${String(++dropSeq).padStart(3, "0")}`;
   const shift1CAs = [...new Set(ASSIGNMENTS.filter((a) => a.shift === 1).map((a) => a.caId))];
   for (const caId of shift1CAs) {
     const sale = caShiftSale(caId, 1);
@@ -791,6 +795,11 @@ export const DEPOSITS: CashDeposit[] = [];
       remarks: "Mid-shift cash drop",
       status: "confirmed",
       denominations: breakdownAmount(mid),
+      dropNo: dropNo(),
+      ...(() => {
+        const a = ASSIGNMENTS.find((x) => x.caId === caId && x.shift === 1);
+        return a ? { pump: a.pump, side: a.side } : {};
+      })(),
     });
     DEPOSITS.push({
       id: `d${++did}`,
@@ -825,6 +834,11 @@ export const DEPOSITS: CashDeposit[] = [];
       remarks: "Mid-shift cash drop",
       status: caId === "ca13" ? "pending" : "confirmed",
       denominations: breakdownAmount(midAmt),
+      dropNo: dropNo(),
+      ...(() => {
+        const a = ASSIGNMENTS.find((x) => x.caId === caId && x.shift === 2);
+        return a ? { pump: a.pump, side: a.side } : {};
+      })(),
     });
   }
   for (const caId of ["ca8", "ca6"]) COLLECTIONS.push({ caId, shift: 2, upi: 0, card: 0 });
@@ -1385,7 +1399,7 @@ export const ACTIVITY: Activity[] = [
     time: t("13:30"),
     kind: "system",
     text: "Pump 6 marked under maintenance",
-    to: "/pumps/6",
+    to: "/assign",
   },
   {
     id: "ac6",
@@ -1481,6 +1495,16 @@ export const TANK_HISTORY: TankHistory[] = TANKS.flatMap((tk) => {
 });
 
 export const DAY_CLOSE: DayClose = { closed: false, closedAt: null, closedBy: null };
+
+export const DAY_START: DayStart = {
+  date: TODAY,
+  pricesAt: null,
+  pricesBy: null,
+  previousPrices: null,
+  dipsAt: null,
+  dipsBy: null,
+  dipVariation: {},
+};
 
 /**
  * Demo digital payments: one total per shift and channel for the last 60 days,

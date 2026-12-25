@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { toast } from "sonner";
-import { CheckCircle2, Lock, Plus, Trash2 } from "lucide-react";
+import { Camera, CheckCircle2, Lock, Plus, Trash2 } from "lucide-react";
 import { useApp } from "@/store/app-store";
 import { employeeName } from "@/lib/domain/selectors";
 import { denominationTotal } from "@/lib/domain/calc";
@@ -254,6 +254,30 @@ export function CASettlementSheet({
             />
           </Field>
         )}
+
+        {/* Pump photo taken at handover */}
+        <section className="space-y-1.5">
+          <h3 className="flex items-center gap-1.5 text-xs font-semibold">
+            <Camera className="size-3.5" /> Pump Photo at Handover
+          </h3>
+          {h.photo ? (
+            <a
+              href={h.photo.url}
+              download={h.photo.name || "pump-photo.jpg"}
+              title="Download photo"
+            >
+              <img
+                src={h.photo.url}
+                alt={`Pump ${h.pump} at ${h.time}`}
+                className="max-h-72 w-full rounded-lg border bg-black object-contain"
+              />
+            </a>
+          ) : (
+            <p className="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
+              No photo was taken for this handover.
+            </p>
+          )}
+        </section>
 
         {/* Meters */}
         <section className="space-y-1.5">

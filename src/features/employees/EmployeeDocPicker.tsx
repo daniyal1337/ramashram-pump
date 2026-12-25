@@ -1,29 +1,28 @@
 "use client";
 
 import * as React from "react";
-import { Eye, FileText, Image as ImageIcon, Trash2, Upload } from "lucide-react";
+import { Eye, FileText, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { NativeSelect, Pill } from "@/components/shared/kit";
+import { Pill } from "@/components/shared/kit";
 import { cn } from "@/lib/utils";
 import type { EmpDocument } from "@/data/types";
 
-/** Document types the single upload can be filed as. */
-export const DOC_TYPE_OPTIONS = [
-  "Aadhaar Card",
-  "PAN Card",
-  "Driving Licence",
-  "Voter ID",
-  "Address Proof",
-] as const;
+/** All of an employee's documents, combined into one PDF. */
+export const ALL_DOCS_NAME = "All Documents (combined PDF)";
 
-const MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_BYTES = 10 * 1024 * 1024; // 10 MB
 
 export function isAllowedDocFile(file: Pick<File, "type" | "name">): boolean {
   const type = file.type.toLowerCase();
   if (type === "application/pdf" || type.startsWith("image/")) return true;
   const ext = file.name.toLowerCase().split(".").pop() ?? "";
   return ["pdf", "png", "jpg", "jpeg", "webp"].includes(ext);
+}
+
+/** New-employee upload: PDF only. */
+export function isPdfUpload(file: Pick<File, "type" | "name">): boolean {
+  return isPdfFile(file.type.toLowerCase(), file.name);
 }
 
 export function isPdfFile(fileType?: string, fileName?: string): boolean {
@@ -46,7 +45,7 @@ export interface DraftDoc {
 }
 
 export function initialDraftDoc(): DraftDoc {
-  return { name: DOC_TYPE_OPTIONS[0] };
+  return { name: ALL_DOCS_NAME };
 }
 
 export function toEmpDocument(draft: DraftDoc, uploadedOn: string): EmpDocument {
@@ -63,7 +62,7 @@ export function toEmpDocument(draft: DraftDoc, uploadedOn: string): EmpDocument 
     : { name: draft.name, status: "missing", uploadedOn: null };
 }
 
-/** One required document: pick its type, then attach a single PDF or image. */
+/** Required: all employee documents uploaded together as one PDF. */
 export function EmployeeDocPicker({
   doc,
   onChange,
@@ -73,16 +72,14 @@ export function EmployeeDocPicker({
   onChange: React.Dispatch<React.SetStateAction<DraftDoc>>;
   invalid?: boolean;
 }) {
-  const [preview, setPreview] = React.useState(false);
-
   const attach = (file: File | undefined) => {
     if (!file) return;
-    if (!isAllowedDocFile(file)) {
-      toast.error("Only PDF or image files (JPG, PNG, WEBP) are allowed.");
+    if (!isPdfUpload(file)) {
+      toast.error("Only a PDF file is allowed. Combine all documents into one PDF.");
       return;
     }
     if (file.size > MAX_BYTES) {
-      toast.error("File must be 5 MB or smaller.");
+      toast.error("File must be 10 MB or smaller.");
       return;
     }
     if (doc.fileUrl) URL.revokeObjectURL(doc.fileUrl);
@@ -90,19 +87,17 @@ export function EmployeeDocPicker({
     onChange((prev) => ({
       ...prev,
       fileName: file.name,
-      fileType: file.type,
+      fileType: "application/pdf",
       fileSize: file.size,
       fileUrl,
     }));
-    toast.success(`${doc.name} attached`);
+    toast.success("Documents PDF attached");
   };
 
   const clearFile = () => {
     if (doc.fileUrl) URL.revokeObjectURL(doc.fileUrl);
     onChange((prev) => ({ name: prev.name }));
   };
-
-  const pdf = isPdfFile(doc.fileType, doc.fileName);
 
   return (
     <div
@@ -114,10 +109,10 @@ export function EmployeeDocPicker({
       <div className="flex items-center justify-between gap-2">
         <div>
           <div className="text-xs font-semibold text-foreground">
-            Employee Document<span className="ml-0.5 text-danger">*</span>
+            Upload All Documents<span className="ml-0.5 text-danger">*</span>
           </div>
           <div className="text-[11px] text-muted-foreground">
-            One file · PDF, JPG, PNG or WEBP · max 5 MB
+            Aadhaar, PAN, licence, address proof etc. combined in one PDF · max 10 MB
           </div>
         </div>
         <Pill tone={doc.fileUrl ? "success" : "muted"}>
@@ -125,48 +120,23 @@ export function EmployeeDocPicker({
         </Pill>
       </div>
 
-      <NativeSelect
-        aria-label="Document type"
-        className="h-9 text-xs"
-        value={doc.name}
-        onChange={(e) => {
-          const name = e.target.value;
-          onChange((prev) => ({ ...prev, name }));
-        }}
-      >
-        {DOC_TYPE_OPTIONS.map((o) => (
-          <option key={o}>{o}</option>
-        ))}
-      </NativeSelect>
 
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
-          {doc.fileUrl && !pdf ? (
-            <img
-              src={doc.fileUrl}
-              alt={doc.name}
-              className="size-9 shrink-0 rounded border object-cover"
-            />
-          ) : (
-            <div className="grid size-9 shrink-0 place-items-center rounded border bg-muted text-muted-foreground">
-              {doc.fileUrl ? (
-                <FileText className="size-4 text-primary" />
-              ) : (
-                <ImageIcon className="size-4" />
-              )}
+          <div className="grid size-9 shrink-0 place-items-center rounded border bg-muted text-muted-foreground">
+              <FileText className={cn("size-4", doc.fileUrl && "text-primary")} />
             </div>
-          )}
           <div className="min-w-0">
             <div className="text-xs font-medium text-foreground">{doc.name}</div>
             {doc.fileName ? (
               <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                 <span className="max-w-[160px] truncate">{doc.fileName}</span>
-                <Pill tone={pdf ? "primary" : "accent"}>{pdf ? "PDF" : "Image"}</Pill>
+                <Pill tone="primary">PDF</Pill>
                 {doc.fileSize ? <span>{formatBytes(doc.fileSize)}</span> : null}
               </div>
             ) : (
               <div className={cn("text-[11px]", invalid ? "text-danger" : "text-muted-foreground")}>
-                Required · upload a PDF or photo
+                Required · upload one PDF with all documents
               </div>
             )}
           </div>
@@ -180,9 +150,7 @@ export function EmployeeDocPicker({
                 size="sm"
                 variant="ghost"
                 aria-label={`Preview ${doc.name}`}
-                onClick={() =>
-                  pdf ? window.open(doc.fileUrl, "_blank", "noopener,noreferrer") : setPreview(true)
-                }
+                onClick={() => window.open(doc.fileUrl, "_blank", "noopener,noreferrer")}
               >
                 <Eye className="size-3.5" />
               </Button>
@@ -202,7 +170,7 @@ export function EmployeeDocPicker({
             <span>{doc.fileUrl ? "Replace" : "Upload"}</span>
             <input
               type="file"
-              accept="application/pdf,image/*"
+              accept="application/pdf,.pdf"
               aria-label={`Upload ${doc.name}`}
               className="sr-only"
               onChange={(e) => {
@@ -214,31 +182,6 @@ export function EmployeeDocPicker({
         </div>
       </div>
 
-      {preview && doc.fileUrl && (
-        <div
-          className="fixed inset-0 z-50 grid place-items-center bg-foreground/60 p-4"
-          onClick={() => setPreview(false)}
-        >
-          <div
-            className="max-w-lg rounded-xl border bg-card p-3 shadow-raised"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-2 flex items-center justify-between gap-2 text-sm font-semibold">
-              <span>
-                {doc.name} · {doc.fileName}
-              </span>
-              <Button type="button" size="sm" variant="outline" onClick={() => setPreview(false)}>
-                Close
-              </Button>
-            </div>
-            <img
-              src={doc.fileUrl}
-              alt={doc.name}
-              className="max-h-[70vh] w-full rounded object-contain"
-            />
-          </div>
-        </div>
-      )}
     </div>
   );
 }

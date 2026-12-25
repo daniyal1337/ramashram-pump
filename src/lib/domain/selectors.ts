@@ -499,7 +499,7 @@ export function alerts(s: AppData): Alert[] {
       level: "info",
       title: `Pump ${p.id} under maintenance`,
       detail: p.machineId,
-      to: `/pumps/${p.id}`,
+      to: "/assign",
     });
   return out;
 }

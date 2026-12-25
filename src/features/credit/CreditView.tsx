@@ -2,7 +2,15 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { ArrowUpRight, CreditCard, Plus, Search, UsersRound, WalletCards } from "lucide-react";
+import {
+  ArrowUpRight,
+  CreditCard,
+  FileText,
+  Plus,
+  Search,
+  UsersRound,
+  WalletCards,
+} from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "@/store/app-store";
 import { TODAY } from "@/data/mock";
@@ -29,6 +37,9 @@ import {
 import { FormSheet } from "@/components/shared/FormSheet";
 import { Button } from "@/components/ui/button";
 import type { CreditStatus } from "@/lib/domain/selectors";
+import type { CreditCustomer } from "@/data/types";
+import { DailyCreditRegister } from "@/features/credit/DailyCreditRegister";
+import { StatementSheet } from "@/features/credit/StatementSlip";
 
 const tone = (status: CreditStatus) =>
   status === "Paid" ? "success" : status === "Pending" ? "warning" : "danger";
@@ -45,6 +56,7 @@ export function CreditView() {
   const [opening, setOpening] = React.useState("0");
   const [limit, setLimit] = React.useState("50000");
   const [address, setAddress] = React.useState("");
+  const [slipFor, setSlipFor] = React.useState<CreditCustomer | null>(null);
 
   const rows = s.customers.filter((c) => {
     const status = customerStatus(s, c);
@@ -136,6 +148,7 @@ export function CreditView() {
           tone="accent"
         />
       </div>
+      <DailyCreditRegister />
       <Card>
         <div className="flex flex-col gap-2 border-b p-3 sm:flex-row">
           <div className="relative flex-1">
@@ -230,6 +243,16 @@ export function CreditView() {
                 </span>
               ),
             },
+            {
+              key: "slip",
+              head: "",
+              align: "right",
+              cell: (c) => (
+                <Button size="sm" variant="outline" onClick={() => setSlipFor(c)}>
+                  <FileText className="size-3.5" /> Slip
+                </Button>
+              ),
+            },
           ]}
           mobile={(c) => (
             <Link href={`/credit/${c.id}`} className="block">
@@ -249,10 +272,28 @@ export function CreditView() {
                   {formatINR(customerBalance(s, c.id))}
                 </span>
               </div>
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-2 w-full"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setSlipFor(c);
+                }}
+              >
+                <FileText className="size-3.5" /> Statement Slip
+              </Button>
             </Link>
           )}
         />
       </Card>
+      <StatementSheet
+        customer={slipFor}
+        open={slipFor !== null}
+        onOpenChange={(o) => {
+          if (!o) setSlipFor(null);
+        }}
+      />
       <FormSheet
         open={open}
         onOpenChange={setOpen}

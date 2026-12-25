@@ -16,6 +16,7 @@ import type {
   CreditTxn,
   DailyTask,
   DayClose,
+  DayStart,
   DrawerTxn,
   Employee,
   Expense,
@@ -37,6 +38,7 @@ import type {
   UploadRecord,
 } from "@/data/types";
 import { istNow } from "@/lib/format";
+import { tankToday } from "@/lib/domain/selectors";
 import { handoverNozzleCalc } from "@/lib/domain/calc";
 import { remainingTesting, closingError } from "@/lib/domain/station-rules";
 import type {
@@ -82,6 +84,7 @@ export interface AppData {
   uploads: UploadRecord[];
   activity: Activity[];
   dayClose: DayClose;
+  dayStart: DayStart;
   readNotifications: string[];
 }
 
@@ -120,6 +123,7 @@ function initial(): AppData {
     uploads: c(M.UPLOADS),
     activity: c(M.ACTIVITY),
     dayClose: c(M.DAY_CLOSE),
+    dayStart: c(M.DAY_START),
     readNotifications: [],
   };
 }
@@ -189,7 +193,9 @@ interface Actions {
     patch: Partial<Pick<CACollection, "upi" | "card">>,
   ) => void;
   // cash
-  addDeposit: (d: Omit<CashDeposit, "id">) => void;
+  addDeposit: (d: Omit<CashDeposit, "id">) => CashDeposit;
+  /** Mid-shift cash drop: saved as a deposit with a unique drop number (receipt id). */
+  addCashDrop: (d: Omit<CashDeposit, "id" | "dropNo">) => CashDeposit;
   confirmDeposit: (id: string) => void;
   addDrawerTxn: (t: Omit<DrawerTxn, "id" | "time">) => void;
   setPhysicalCash: (v: number | null, denominations?: CashDenominations | null) => void;
@@ -217,6 +223,10 @@ interface Actions {
   // settings
   updateSettings: (patch: Partial<BusinessSettings>) => void;
   setPrice: (fuel: FuelType, price: number) => void;
+  /** Start of day, step 1: confirm today's selling price of every fuel. */
+  confirmDayPrices: (prices: Record<FuelType, number>, by: string) => Result;
+  /** Start of day, step 2: physical opening dip of every tank (litres). */
+  saveOpeningDips: (dips: Record<TankId, number>, by: string) => Result;
   updateShift: (id: ShiftId, patch: Partial<Shift>) => void;
   closeDay: (by: string) => Result;
   markNotificationsRead: (ids: string[]) => void;
@@ -262,7 +272,7 @@ export const useApp = create<AppState>()((set, get) => ({
     get().log(
       "system",
       `Pump ${pump} marked ${status === "active" ? "active" : "under maintenance"}`,
-      `/pumps/${pump}`,
+      "/assign",
     );
   },
   updateNozzle: (id, patch) =>
@@ -296,7 +306,7 @@ export const useApp = create<AppState>()((set, get) => ({
     get().log(
       "assign",
       `${ca?.name ?? "CA"} assigned to Pump ${a.pump} · ${a.side === "front" ? "Front" : "Back"} nozzles · Shift ${a.shift}`,
-      `/pumps/${a.pump}`,
+      "/assign",
     );
     return { ok: true };
   },
@@ -389,7 +399,7 @@ export const useApp = create<AppState>()((set, get) => ({
     get().log(
       "assign",
       `CA handover on Pump ${pump} (${side}) · ${fromName} → ${toName} · ${totalLitres.toLocaleString("en-IN")} L (₹${totalAmount.toLocaleString("en-IN")})`,
-      `/pumps/${pump}`,
+      "/assign",
     );
     return { ok: true };
   },
@@ -639,13 +649,25 @@ export const useApp = create<AppState>()((set, get) => ({
     }),
 
   addDeposit: (d) => {
-    set((s) => ({ deposits: [...s.deposits, { ...d, id: uid("d") }] }));
+    const dep: CashDeposit = { ...d, id: uid("d") };
+    set((s) => ({ deposits: [...s.deposits, dep] }));
     const ca = get().employees.find((e) => e.id === d.caId);
     get().log(
       "deposit",
-      `₹${d.amount.toLocaleString("en-IN")} cash deposit from ${ca?.name ?? "CA"} (${d.status})`,
-      "/cash",
+      `₹${d.amount.toLocaleString("en-IN")} cash ${d.dropNo ? `drop ${d.dropNo}` : "deposit"} from ${ca?.name ?? "CA"} (${d.status})`,
+      d.dropNo ? "/assign" : "/cash",
     );
+    return dep;
+  },
+  addCashDrop: (d) => {
+    const date = d.time.slice(0, 10); // YYYY-MM-DD
+    const prefix = `CD-${date.slice(2, 4)}${date.slice(5, 7)}${date.slice(8, 10)}-`;
+    const used = get()
+      .deposits.map((x) => x.dropNo)
+      .filter((n): n is string => !!n && n.startsWith(prefix))
+      .map((n) => Number(n.slice(prefix.length)) || 0);
+    const dropNo = `${prefix}${String(Math.max(0, ...used) + 1).padStart(3, "0")}`;
+    return get().addDeposit({ ...d, dropNo });
   },
   confirmDeposit: (id) =>
     set((s) => ({
@@ -782,6 +804,47 @@ export const useApp = create<AppState>()((set, get) => ({
 
   updateSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
   setPrice: (fuel, price) => set((s) => ({ prices: { ...s.prices, [fuel]: price } })),
+  confirmDayPrices: (prices, by) => {
+    for (const [fuel, p] of Object.entries(prices))
+      if (!Number.isFinite(p) || p <= 0 || p > 500)
+        return { ok: false, error: `Enter a valid price for ${fuel}.` };
+    const s = get();
+    const now = istNow();
+    set({
+      prices: { ...prices },
+      dayStart: {
+        ...s.dayStart,
+        date: now.date,
+        pricesAt: now.iso,
+        pricesBy: by,
+        previousPrices: s.dayStart.previousPrices ?? { ...s.prices },
+      },
+    });
+    get().log(
+      "system",
+      `Today's prices set · MS ₹${prices.MS} · XP95 ₹${prices.XP95} · HSD ₹${prices.HSD}`,
+      "/settings",
+    );
+    return { ok: true };
+  },
+  saveOpeningDips: (dips, by) => {
+    const s = get();
+    if (!s.dayStart.pricesAt) return { ok: false, error: "Confirm today's fuel prices first." };
+    const variation: Partial<Record<TankId, number>> = {};
+    for (const t of s.tanks) {
+      const v = dips[t.id];
+      if (v == null || !Number.isFinite(v) || v < 0 || v > t.capacity)
+        return { ok: false, error: `Enter a dip between 0 and ${t.capacity} L for ${t.name}.` };
+      variation[t.id] = round2(v - tankToday(s, t.id).book);
+    }
+    const now = istNow();
+    set((st) => ({
+      tanks: st.tanks.map((t) => ({ ...t, dip: dips[t.id], dipTime: now.iso })),
+      dayStart: { ...st.dayStart, dipsAt: now.iso, dipsBy: by, dipVariation: variation },
+    }));
+    get().log("system", `Opening dip readings recorded for ${s.tanks.length} tanks`, "/stock");
+    return { ok: true };
+  },
   updateShift: (id, patch) =>
     set((s) => ({ shifts: s.shifts.map((x) => (x.id === id ? { ...x, ...patch } : x)) })),
   closeDay: (by) => {

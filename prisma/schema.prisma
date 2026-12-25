@@ -726,6 +726,8 @@ model CaDeposit {
   status          DepositStatus @default(PENDING)
   receiptUrl      String?       @map("receipt_url") @db.VarChar(512)
   remarks         String?       @db.VarChar(500)
+  /// Mid-shift cash drop receipt number, e.g. CD-261225-003.
+  dropNo          String?       @unique @map("drop_no") @db.VarChar(32)
   rejectReason    String?       @map("reject_reason") @db.VarChar(500)
   occurredAt      DateTime      @default(now()) @map("occurred_at") @db.DateTime(3)
   confirmedAt     DateTime?     @map("confirmed_at") @db.DateTime(3)

@@ -5,7 +5,6 @@ import { ArrowRightLeft, Banknote, Trash2, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "@/store/app-store";
 import { assignmentFor, employeeName } from "@/lib/domain/selectors";
-import { formatINR, formatL, formatMeter } from "@/lib/format";
 import type { FuelType, ShiftId, Side } from "@/data/types";
 import {
   Avatar,
@@ -21,6 +20,8 @@ import {
 import { ForecourtMap } from "@/features/pumps/ForecourtMap";
 import { AssignSheet } from "@/features/pumps/AssignSheet";
 import { CASettlementSheet } from "@/features/pumps/CASettlementSheet";
+import { HandoverBoard } from "@/features/pumps/HandoverBoard";
+import { CashDropHistory } from "@/features/pumps/CashDropHistory";
 import { Button } from "@/components/ui/button";
 
 export function AssignView() {
@@ -44,7 +45,6 @@ export function AssignView() {
 
   const [settleId, setSettleId] = React.useState<string | null>(null);
   const settling = s.handovers.find((h) => h.id === settleId) ?? null;
-  const openCount = s.handovers.filter((h) => !h.settlement).length;
 
   const cas = s.employees.filter((e) => e.role === "CA");
 
@@ -284,113 +284,11 @@ export function AssignView() {
         </Card>
       )}
 
-      {/* CA Handover Log with Opening/Closing Readings & Calculated Fuel */}
-      <Card>
-        <CardHead
-          title="CA Handovers & Meter Readings Today"
-          subtitle={
-            s.handovers.length
-              ? `${s.handovers.length} CA change${s.handovers.length > 1 ? "s" : ""} · ${openCount} open · tap a row to close the outgoing CA's account`
-              : "Tap Change CA on any assigned nozzle pair to note closing/opening meters and auto-calculate fuel"
-          }
-        />
-        {s.handovers.length > 0 ? (
-          <DataTable
-            rows={s.handovers}
-            rowKey={(h) => h.id}
-            onRow={(h) => setSettleId(h.id)}
-            cols={[
-              {
-                key: "st",
-                head: "Status",
-                cell: (h) =>
-                  h.settlement ? (
-                    <Pill tone="success" dot>
-                      Closed · {h.settlement.accountType}
-                    </Pill>
-                  ) : (
-                    <Pill tone="warning" dot>
-                      Open
-                    </Pill>
-                  ),
-              },
-              {
-                key: "sh",
-                head: "Shift / Time",
-                cell: (h) => (
-                  <>
-                    <Pill tone="primary">S{h.shift}</Pill>{" "}
-                    <span className="num ml-1 text-xs text-muted-foreground">{h.time}</span>
-                  </>
-                ),
-              },
-              {
-                key: "p",
-                head: "Pump & Pair",
-                cell: (h) => `Pump ${h.pump} · ${h.side === "front" ? "Front" : "Back"}`,
-              },
-              {
-                key: "ca",
-                head: "CA Handover",
-                cell: (h) => (
-                  <span className="font-medium">
-                    {employeeName(s, h.fromCaId)} <span className="text-muted-foreground">→</span>{" "}
-                    <b className="text-primary">{employeeName(s, h.toCaId)}</b>
-                  </span>
-                ),
-              },
-              {
-                key: "rd",
-                head: "Opening → Closing Meters",
-                cell: (h) => (
-                  <div className="space-y-0.5 text-xs">
-                    {h.readings.map((r) => (
-                      <div key={r.nozzleId} className="num">
-                        <b>{r.nozzleId}</b>: {formatMeter(r.opening)} → {formatMeter(r.closing)}{" "}
-                        <span className="text-muted-foreground">({formatL(r.litres, 2)})</span>
-                      </div>
-                    ))}
-                  </div>
-                ),
-              },
-              {
-                key: "l",
-                head: "Fuel Sold",
-                align: "right",
-                cell: (h) => <b className="text-primary">{formatL(h.totalLitres, 2)}</b>,
-              },
-              {
-                key: "a",
-                head: "Calculated ₹",
-                align: "right",
-                cell: (h) => <b className="text-success">{formatINR(h.totalAmount)}</b>,
-              },
-              {
-                key: "sh2",
-                head: "Shortage",
-                align: "right",
-                cell: (h) =>
-                  h.settlement ? (
-                    <b
-                      className={
-                        h.settlement.shortage > 0 ? "text-danger" : "text-muted-foreground"
-                      }
-                    >
-                      {h.settlement.shortage > 0 ? formatINR(h.settlement.shortage) : "—"}
-                    </b>
-                  ) : (
-                    <span className="text-xs text-primary underline">Close account</span>
-                  ),
-              },
-            ]}
-          />
-        ) : (
-          <div className="px-4 py-5 text-xs text-muted-foreground">
-            No mid-shift CA handovers recorded yet today. Click <b>Change CA (Handover)</b> above or
-            click any assigned nozzle pair on the map.
-          </div>
-        )}
-      </Card>
+      {/* CA Handovers: summary, shift-wise totals and handover cards */}
+      <HandoverBoard onOpen={setSettleId} />
+
+      {/* Mid-shift cash drops with unique receipt numbers */}
+      <CashDropHistory />
 
       {/* Daily assignment history across all 3 shifts */}
       <Card>

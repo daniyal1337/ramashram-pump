@@ -6,7 +6,6 @@ import {
   ClipboardCheck,
   CreditCard,
   FileSpreadsheet,
-  Fuel,
   Gauge,
   LayoutDashboard,
   Receipt,
@@ -51,15 +50,6 @@ export const NAV: NavItem[] = [
     short: "Stock",
     to: "/stock",
     icon: Droplets,
-    group: "Operations",
-    roles: ["owner", "manager"],
-  },
-  {
-    key: "pumps",
-    label: "Pump Stations",
-    short: "Pumps",
-    to: "/pumps",
-    icon: Fuel,
     group: "Operations",
     roles: ["owner", "manager"],
   },
@@ -240,8 +230,8 @@ export const ROLE_LABEL: Record<Role, string> = {
 };
 
 export const BOTTOM_NAV: Record<Role, string[]> = {
-  owner: ["dashboard", "stock", "pumps", "sales"],
-  manager: ["dashboard", "stock", "pumps", "sales"],
+  owner: ["dashboard", "stock", "assign", "sales"],
+  manager: ["dashboard", "stock", "assign", "sales"],
   cashier: ["dashboard", "cash", "sales", "credit"],
   ca: ["dashboard", "sales", "cash", "tasks"],
 };

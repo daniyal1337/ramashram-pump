@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ArrowDownLeft, ArrowUpRight, Phone, Plus } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, FileText, Phone, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "@/store/app-store";
 import { customerBalance, customerStatus, employeeName } from "@/lib/domain/selectors";
@@ -27,6 +27,7 @@ import {
 import { FormSheet } from "@/components/shared/FormSheet";
 import { Button } from "@/components/ui/button";
 import type { FuelType, ShiftId } from "@/data/types";
+import { StatementSheet } from "@/features/credit/StatementSlip";
 
 export function CustomerDetailView({ customerId }: { customerId: string }) {
   const s = useApp();
@@ -43,6 +44,7 @@ export function CustomerDetailView({ customerId }: { customerId: string }) {
   const [method, setMethod] = React.useState("UPI");
   const [reference, setReference] = React.useState("");
   const [note, setNote] = React.useState("");
+  const [slipOpen, setSlipOpen] = React.useState(false);
 
   if (!customer)
     return (
@@ -113,9 +115,14 @@ export function CustomerDetailView({ customerId }: { customerId: string }) {
         subtitle={`${customer.contactPerson} · Customer since ${formatDate(customer.since)}`}
         back="/credit"
         actions={
-          <Button onClick={() => setOpen(true)}>
-            <Plus className="size-4" /> New Transaction
-          </Button>
+          <>
+            <Button variant="outline" onClick={() => setSlipOpen(true)}>
+              <FileText className="size-4" /> Statement Slip
+            </Button>
+            <Button onClick={() => setOpen(true)}>
+              <Plus className="size-4" /> New Transaction
+            </Button>
+          </>
         }
       />
       <Card className="p-4">
@@ -299,6 +306,7 @@ export function CustomerDetailView({ customerId }: { customerId: string }) {
           )}
         />
       </Card>
+      <StatementSheet customer={customer} open={slipOpen} onOpenChange={setSlipOpen} />
       <FormSheet
         open={open}
         onOpenChange={setOpen}

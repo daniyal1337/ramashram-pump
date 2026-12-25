@@ -76,7 +76,7 @@ export function EmployeesView() {
       : "Enter a valid 10-digit mobile number.",
     address: address.trim() ? null : "Enter the address.",
     reference: reference.trim() ? null : "Enter a reference name and phone.",
-    doc: doc.fileUrl ? null : "Upload the document.",
+    doc: doc.fileUrl ? null : "Upload all documents as one PDF.",
   };
   const show = (err: string | null) => (triedSubmit ? err : null);
   const submit = (e: React.FormEvent) => {
@@ -107,7 +107,7 @@ export function EmployeesView() {
       reference: reference.trim(),
       shortageHistory: Array(10).fill(0),
     });
-    toast.success(`${name.trim()} added with ${doc.name}`);
+    toast.success(`${name.trim()} added with documents PDF`);
     setOpen(false);
     resetForm();
   };

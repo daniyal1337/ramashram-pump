@@ -55,6 +55,7 @@ import {
 } from "@/components/shared/kit";
 import { TankCard } from "@/features/stock/TankGraphic";
 import { Button } from "@/components/ui/button";
+import { StartDayTimeline } from "@/features/dashboard/StartDayTimeline";
 
 type RangeKey = "today" | "7d" | "30d" | "custom";
 type ChartTab = "trend" | "fuel" | "shift" | "ca" | "payment";
@@ -159,6 +160,9 @@ export function DashboardView() {
 
   return (
     <div className="space-y-5">
+      {/* Start-of-day checklist: prices → tank dips → CA assignment → opening cash */}
+      {(s.role === "owner" || s.role === "manager") && <StartDayTimeline />}
+
       {/* Top 8 KPI cards */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat
@@ -218,7 +222,7 @@ export function DashboardView() {
           to="/ca"
         />
         <Stat
-          label="Active Pump Stations"
+          label="Active Pumps"
           value={`${activePumps} / ${s.pumps.length}`}
           sub={
             activePumps < s.pumps.length
@@ -227,7 +231,7 @@ export function DashboardView() {
           }
           icon={Fuel}
           tone={activePumps < s.pumps.length ? "warning" : "success"}
-          to="/pumps"
+          to="/assign"
         />
       </div>
 
