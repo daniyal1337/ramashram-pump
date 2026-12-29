@@ -75,6 +75,11 @@ export function refillPriority(stock: number, threshold: number, days: number): 
   return "Low";
 }
 
+/** Whole litres needed to bring a tank back up to its minimum stock; 0 when already there. */
+export function minStockRefill(minStock: number, stock: number): number {
+  return Math.max(0, Math.ceil(minStock - stock));
+}
+
 /** Recommend filling in whole 4,000 L tanker compartments, never beyond 95% of capacity. */
 export function recommendedRefill(capacity: number, stock: number): number {
   const room = capacity * 0.95 - stock;

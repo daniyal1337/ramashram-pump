@@ -3,7 +3,6 @@
 import * as React from "react";
 import Link from "next/link";
 import { Droplets, Plus, Truck, AlertTriangle } from "lucide-react";
-import { toast } from "sonner";
 import { useApp } from "@/store/app-store";
 import { tankToday, totalStock } from "@/lib/domain/selectors";
 import { recommendedRefill, refillPriority, type RefillPriority } from "@/lib/domain/calc";
@@ -12,13 +11,13 @@ import {
   Card,
   CardHead,
   FuelTag,
-  Input,
   PageHeader,
   Pill,
   SectionTitle,
   Stat,
 } from "@/components/shared/kit";
 import { TankCard } from "@/features/stock/TankGraphic";
+import { MinStockPlan } from "@/features/stock/MinStockPlan";
 import { StockReceiptSheet } from "@/features/stock/StockReceiptSheet";
 import { Button } from "@/components/ui/button";
 import type { TankId } from "@/data/types";
@@ -34,6 +33,7 @@ export function StockView() {
   const s = useApp();
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const [receiptTank, setReceiptTank] = React.useState<TankId>("hsd");
+  const [receiptQty, setReceiptQty] = React.useState<number>();
 
   const totalCap = s.tanks.reduce((a, t) => a + t.capacity, 0);
   const bookTotal = totalStock(s);
@@ -49,7 +49,8 @@ export function StockView() {
   const ranked = [...rows].sort((a, b) => a.stats.days - b.stats.days);
   const urgent = ranked[0];
 
-  const openReceipt = (id: TankId) => {
+  const openReceipt = (id: TankId, litres?: number) => {
+    setReceiptQty(litres);
     setReceiptTank(id);
     setSheetOpen(true);
   };
@@ -93,10 +94,12 @@ export function StockView() {
         <Stat
           label="Low-Stock Tanks"
           value={rows.filter((r) => r.stats.book <= r.tank.threshold).length}
-          sub="Below configured threshold"
+          sub="At or below minimum stock"
           tone={rows.some((r) => r.stats.book <= r.tank.threshold) ? "danger" : "success"}
         />
       </div>
+
+      <MinStockPlan rows={rows} onReceive={openReceipt} />
 
       <div>
         <SectionTitle>Underground Tanks — Click any tank for dip &amp; history</SectionTitle>
@@ -111,7 +114,7 @@ export function StockView() {
       <Card>
         <CardHead
           title="Which Tank Should Be Filled?"
-          subtitle="Priority ranked by estimated days remaining and configured minimum thresholds (demo calculations)"
+          subtitle="Priority ranked by estimated days remaining and minimum stock (demo calculations)"
         />
         <div className="divide-y">
           {ranked.map(({ tank, stats, prio, rec }) => (
@@ -149,34 +152,10 @@ export function StockView() {
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
-                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <span>Min alert (L)</span>
-                  <Input
-                    type="number"
-                    step="500"
-                    min="1000"
-                    max={tank.capacity - 2000}
-                    defaultValue={tank.threshold}
-                    onBlur={(e) => {
-                      const v = Number(e.target.value);
-                      if (v === tank.threshold) return;
-                      if (v < 1000 || v >= tank.capacity) {
-                        toast.error(
-                          `Enter between ${formatL(1000)} and ${formatL(tank.capacity)}.`,
-                        );
-                        e.target.value = String(tank.threshold);
-                      } else {
-                        s.updateTank(tank.id, { threshold: v });
-                        toast.success(`${tank.name} minimum threshold updated to ${formatL(v)}`);
-                      }
-                    }}
-                    className="h-8 w-24 text-xs"
-                  />
-                </label>
                 <div className="text-right">
-                  <div className="text-[11px] text-muted-foreground">Recommended Refill</div>
+                  <div className="text-[11px] text-muted-foreground">Max Tanker Load</div>
                   <div className="num text-sm font-semibold text-primary">
-                    {rec > 0 ? `${formatNum(rec)} L` : "Not needed"}
+                    {rec > 0 ? `${formatNum(rec)} L` : "No room"}
                   </div>
                 </div>
                 <Button
@@ -192,7 +171,12 @@ export function StockView() {
         </div>
       </Card>
 
-      <StockReceiptSheet open={sheetOpen} onOpenChange={setSheetOpen} defaultTankId={receiptTank} />
+      <StockReceiptSheet
+        open={sheetOpen}
+        onOpenChange={setSheetOpen}
+        defaultTankId={receiptTank}
+        defaultQty={receiptQty}
+      />
     </div>
   );
 }

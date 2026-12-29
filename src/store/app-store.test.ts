@@ -76,4 +76,56 @@ describe("station store", () => {
     expect(useApp.getState().drawer.at(-1)).toMatchObject({ type: "add", amount: 500 });
     expect(useApp.getState().drawer.at(-1)?.note).toContain(customer.name);
   });
+
+  describe("closing a nozzle pair with no incoming CA", () => {
+    const closePair = (extra: (nozzleId: string) => number) => {
+      const s = useApp.getState();
+      const a = s.assignments.find((x) => x.shift === 2)!;
+      const pair = s.nozzles.filter((n) => n.pump === a.pump && n.side === a.side);
+      const readings = pair.map((n) => {
+        const opening = effectiveNozzleOpening(s, n.id, 2);
+        return { nozzleId: n.id, opening, closing: opening + extra(n.id) };
+      });
+      const result = s.handoverCA({
+        pump: a.pump,
+        side: a.side,
+        shift: 2,
+        toCaId: null,
+        time: "18:00",
+        end: "22:00",
+        readings,
+      });
+      return { a, readings, result };
+    };
+
+    it("takes final readings, frees the pair and opens the next shift from them", () => {
+      const before = useApp.getState();
+      useApp.setState({
+        readings: before.readings.map((r) => (r.shift === 2 ? { ...r, closing: null } : r)),
+      });
+      const { a, readings, result } = closePair(() => 500);
+      expect(result).toEqual({ ok: true });
+      const after = useApp.getState();
+      expect(after.handovers[0]).toMatchObject({ fromCaId: a.caId, toCaId: null });
+      expect(
+        after.assignments.some((x) => x.pump === a.pump && x.side === a.side && x.shift === 2),
+      ).toBe(false);
+      for (const r of readings) {
+        expect(reading(r.nozzleId, 2).closing).toBe(r.closing);
+        expect(reading(r.nozzleId, 3).opening).toBe(r.closing);
+      }
+    });
+
+    it("refuses a reading below the shift closing already entered", () => {
+      const before = useApp.getState();
+      useApp.setState({
+        readings: before.readings.map((r) =>
+          r.shift === 2 ? { ...r, closing: r.opening + 900 } : r,
+        ),
+      });
+      const { a, result } = closePair(() => 500);
+      expect(result.ok).toBe(false);
+      expect(useApp.getState().assignments.some((x) => x.id === a.id)).toBe(true);
+    });
+  });
 });

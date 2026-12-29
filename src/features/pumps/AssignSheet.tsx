@@ -2,7 +2,15 @@
 
 import * as React from "react";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowRight, ArrowRightLeft, Fuel, Trash2, Banknote } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  ArrowRightLeft,
+  Fuel,
+  Lock,
+  Trash2,
+  Banknote,
+} from "lucide-react";
 import { useApp } from "@/store/app-store";
 import { remainingTesting } from "@/lib/domain/station-rules";
 import { assignmentFor, effectiveNozzleOpening, employeeName } from "@/lib/domain/selectors";
@@ -24,6 +32,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { useOnOpen } from "@/hooks/use-on-open";
 
+/** "New CA" value that closes the nozzle pair instead of handing it over. */
+const NO_CA = "";
+
 export function AssignSheet({
   open,
   onOpenChange,
@@ -31,6 +42,7 @@ export function AssignSheet({
   initialSide = "front",
   initialShift,
   initialMode = "assign",
+  onClosed,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
@@ -38,6 +50,8 @@ export function AssignSheet({
   initialSide?: Side;
   initialShift?: ShiftId;
   initialMode?: "assign" | "handover" | "cash";
+  /** Called with the handover id after a pair is closed with no CA, to settle the account. */
+  onClosed?: (handoverId: string) => void;
 }) {
   const s = useApp();
   const cas = s.employees.filter((e) => e.role === "CA" && e.status === "active");
@@ -100,6 +114,8 @@ export function AssignSheet({
   const caOtherCount = s.assignments.filter(
     (a) => a.caId === caId && a.shift === shift && !(a.pump === pump && a.side === side),
   ).length;
+  const closing = mode === "handover" && caId === NO_CA;
+  const incomingName = closing ? "No CA" : employeeName(s, caId);
   const handoverCandidates = existing ? cas.filter((c) => c.id !== existing.caId) : cas;
 
   const syncPair = (nextPump: number, nextSide: Side, nextShift: ShiftId) => {
@@ -172,7 +188,7 @@ export function AssignSheet({
       pump,
       side,
       shift,
-      toCaId: caId,
+      toCaId: closing ? null : caId,
       time: handoverTime,
       end,
       readings,
@@ -181,6 +197,15 @@ export function AssignSheet({
     });
     if (!res.ok) {
       toast.error(res.error);
+      return;
+    }
+    if (closing) {
+      toast.success(
+        `Pump ${pump} (${side}) closed · now take cash from ${employeeName(s, existing.caId)}`,
+      );
+      onOpenChange(false);
+      const saved = useApp.getState().handovers[0];
+      if (saved) onClosed?.(saved.id);
       return;
     }
     toast.success(
@@ -228,8 +253,16 @@ export function AssignSheet({
               Cancel
             </Button>
             <Button type="button" className="flex-1" onClick={saveHandover}>
-              <ArrowRightLeft className="mr-1.5 size-4" /> Confirm Handover
-              <span className="hidden sm:inline">&amp; Change CA</span>
+              {closing ? (
+                <>
+                  <Lock className="mr-1.5 size-4" /> Close Nozzles &amp; Take Cash
+                </>
+              ) : (
+                <>
+                  <ArrowRightLeft className="mr-1.5 size-4" /> Confirm Handover
+                  <span className="hidden sm:inline">&amp; Change CA</span>
+                </>
+              )}
             </Button>
           </>
         ) : (
@@ -247,7 +280,7 @@ export function AssignSheet({
       }
     >
       <div className="space-y-3.5">
-        {existing && (
+        {existing && mode !== "assign" && (
           <Segmented
             size="sm"
             value={mode}
@@ -263,64 +296,82 @@ export function AssignSheet({
             options={[
               { value: "handover", label: "Change CA (Meter Handover)" },
               { value: "cash", label: "Cash Drop" },
-              { value: "assign", label: "Edit Assignment" },
             ]}
           />
         )}
 
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Pump Station">
-            <NativeSelect
-              value={pump}
-              onChange={(e) => syncPair(Number(e.target.value), side, shift)}
-            >
-              {s.pumps.map((p) => (
-                <option key={p.id} value={p.id} disabled={p.status === "maintenance"}>
-                  Pump {p.id} {p.status === "maintenance" ? "(Maintenance)" : ""}
-                </option>
+        {mode !== "assign" && existing ? (
+          <div className="space-y-1 rounded-lg bg-muted/50 px-3 py-2 text-xs">
+            <div className="text-muted-foreground">
+              Pump {pump} · {side === "front" ? "Front" : "Back"} (
+              {pairNozzles.map((n) => `${n.id} ${n.fuel}`).join(", ")}) ·{" "}
+              {s.shifts.find((x) => x.id === shift)?.name}
+            </div>
+            {mode === "handover" && (
+              <div className="flex flex-wrap items-center gap-1.5 font-semibold">
+                <span>{employeeName(s, existing.caId)}</span>
+                <ArrowRight className="size-3.5 shrink-0 text-primary" aria-label="to" />
+                <span className="text-primary">{incomingName}</span>
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Pump Station">
+                <NativeSelect
+                  value={pump}
+                  onChange={(e) => syncPair(Number(e.target.value), side, shift)}
+                >
+                  {s.pumps.map((p) => (
+                    <option key={p.id} value={p.id} disabled={p.status === "maintenance"}>
+                      Pump {p.id} {p.status === "maintenance" ? "(Maintenance)" : ""}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+              <Field label="Nozzle Pair">
+                <NativeSelect
+                  value={side}
+                  onChange={(e) => syncPair(pump, e.target.value as Side, shift)}
+                >
+                  <option value="front">Front (Nozzles 1 &amp; 2)</option>
+                  <option value="back">Back (Nozzles 3 &amp; 4)</option>
+                </NativeSelect>
+              </Field>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs">
+              <span className="text-muted-foreground">Nozzles:</span>
+              {pairNozzles.map((n) => (
+                <Pill key={n.id} tone="primary">
+                  {n.id} · {n.fuel}
+                </Pill>
               ))}
-            </NativeSelect>
-          </Field>
-          <Field label="Nozzle Pair">
-            <NativeSelect
-              value={side}
-              onChange={(e) => syncPair(pump, e.target.value as Side, shift)}
-            >
-              <option value="front">Front (Nozzles 1 &amp; 2)</option>
-              <option value="back">Back (Nozzles 3 &amp; 4)</option>
-            </NativeSelect>
-          </Field>
-        </div>
+            </div>
 
-        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs">
-          <span className="text-muted-foreground">Nozzles:</span>
-          {pairNozzles.map((n) => (
-            <Pill key={n.id} tone="primary">
-              {n.id} · {n.fuel}
-            </Pill>
-          ))}
-        </div>
-
-        <Field label="Shift">
-          <NativeSelect
-            value={shift}
-            onChange={(e) => {
-              const sh = Number(e.target.value) as ShiftId;
-              const info = s.shifts.find((x) => x.id === sh);
-              if (info) {
-                setStart(info.start);
-                setEnd(info.end);
-              }
-              syncPair(pump, side, sh);
-            }}
-          >
-            {s.shifts.map((sh) => (
-              <option key={sh.id} value={sh.id}>
-                {sh.name} ({sh.start}–{sh.end})
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
+            <Field label="Shift">
+              <NativeSelect
+                value={shift}
+                onChange={(e) => {
+                  const sh = Number(e.target.value) as ShiftId;
+                  const info = s.shifts.find((x) => x.id === sh);
+                  if (info) {
+                    setStart(info.start);
+                    setEnd(info.end);
+                  }
+                  syncPair(pump, side, sh);
+                }}
+              >
+                {s.shifts.map((sh) => (
+                  <option key={sh.id} value={sh.id}>
+                    {sh.name} ({sh.start}–{sh.end})
+                  </option>
+                ))}
+              </NativeSelect>
+            </Field>
+          </>
+        )}
 
         {mode === "cash" && existing ? (
           <CashDropPanel
@@ -334,27 +385,10 @@ export function AssignSheet({
           />
         ) : mode === "handover" && existing ? (
           <>
-            <div className="flex items-center justify-between gap-2 rounded-xl border bg-accent-soft/45 px-3 py-2.5 text-xs">
-              <div>
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Outgoing CA
-                </div>
-                <div className="font-semibold text-foreground">
-                  {employeeName(s, existing.caId)}
-                </div>
-              </div>
-              <ArrowRight className="size-4 shrink-0 text-primary" />
-              <div className="text-right">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Incoming CA
-                </div>
-                <div className="font-semibold text-primary">{employeeName(s, caId)}</div>
-              </div>
-            </div>
-
             <div className="grid grid-cols-2 gap-3">
               <Field label="New (Incoming) CA">
                 <NativeSelect value={caId} onChange={(e) => setCaId(e.target.value)}>
+                  <option value={NO_CA}>No CA (close nozzles)</option>
                   {handoverCandidates.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name} ({c.empId})
@@ -362,7 +396,7 @@ export function AssignSheet({
                   ))}
                 </NativeSelect>
               </Field>
-              <Field label="Handover Time">
+              <Field label={closing ? "Closing Time" : "Handover Time"}>
                 <Input
                   type="time"
                   value={handoverTime}
@@ -441,7 +475,7 @@ export function AssignSheet({
                             <b className="text-success">{formatINR(amount)}</b>
                           </span>
                           <span className="num text-muted-foreground">
-                            New CA Opening:{" "}
+                            {closing ? "Next Opening" : "New CA Opening"}:{" "}
                             <b className="text-foreground">{formatMeter(closing!)}</b>
                           </span>
                         </>

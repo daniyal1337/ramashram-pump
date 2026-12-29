@@ -98,7 +98,8 @@ export interface CAHandover {
   shift: ShiftId;
   time: string; // "HH:MM"
   fromCaId: string;
-  toCaId: string;
+  /** null when the nozzle pair was closed with no incoming CA. */
+  toCaId: string | null;
   readings: CAHandoverReading[];
   totalLitres: number;
   totalAmount: number;

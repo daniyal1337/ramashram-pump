@@ -8,9 +8,17 @@ import {
   netSale,
   recommendedRefill,
   stockVariation,
+  minStockRefill,
 } from "./calc";
 
 describe("stock formulas", () => {
+  it("fills a tank only up to its minimum stock", () => {
+    expect(minStockRefill(25000, 10000)).toBe(15000);
+    expect(minStockRefill(25000, 24999.4)).toBe(1);
+    expect(minStockRefill(25000, 25000)).toBe(0);
+    expect(minStockRefill(25000, 30000)).toBe(0);
+  });
+
   it("closing book stock = opening + received − sold − testing", () => {
     expect(closingBookStock(20000, 12000, 6500, 15)).toBe(25485);
   });

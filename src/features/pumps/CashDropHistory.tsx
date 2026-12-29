@@ -5,7 +5,7 @@ import { Receipt, Search } from "lucide-react";
 import { useApp } from "@/store/app-store";
 import { employeeName } from "@/lib/domain/selectors";
 import { formatDate, formatINR, formatTime } from "@/lib/format";
-import type { CashDeposit, ShiftId } from "@/data/types";
+import type { ShiftId } from "@/data/types";
 import {
   Card,
   CardHead,
@@ -15,16 +15,13 @@ import {
   NativeSelect,
   Pill,
 } from "@/components/shared/kit";
-import { Button } from "@/components/ui/button";
-import { CashDropSlipSheet } from "@/features/pumps/CashDropSlip";
 
-/** Every mid-shift cash drop with its unique receipt number; tap one to reopen its slip. */
+/** Every mid-shift cash drop with its unique receipt number. */
 export function CashDropHistory() {
   const s = useApp();
   const [q, setQ] = React.useState("");
   const [shift, setShift] = React.useState<"all" | ShiftId>("all");
   const [ca, setCa] = React.useState("all");
-  const [openId, setOpenId] = React.useState<string | null>(null);
 
   const drops = s.deposits.filter((d) => d.dropNo);
   const rows = drops
@@ -37,13 +34,12 @@ export function CashDropHistory() {
     .sort((a, b) => b.time.localeCompare(a.time));
   const total = rows.reduce((a, d) => a + d.amount, 0);
   const cas = [...new Set(drops.map((d) => d.caId))];
-  const selected: CashDeposit | null = s.deposits.find((d) => d.id === openId) ?? null;
 
   return (
     <Card>
       <CardHead
         title="Cash Drop History"
-        subtitle={`${rows.length} drop${rows.length === 1 ? "" : "s"} · ${formatINR(total)} · tap a drop to view or reprint its receipt`}
+        subtitle={`${rows.length} drop${rows.length === 1 ? "" : "s"} · ${formatINR(total)}`}
       />
       <div className="grid grid-cols-1 gap-2 border-b p-3 sm:grid-cols-[1fr_10rem_12rem]">
         <div className="relative">
@@ -88,7 +84,6 @@ export function CashDropHistory() {
         <DataTable
           rows={rows}
           rowKey={(d) => d.id}
-          onRow={(d) => setOpenId(d.id)}
           cols={[
             {
               key: "no",
@@ -138,16 +133,6 @@ export function CashDropHistory() {
               align: "right",
               cell: (d) => <b className="num text-success">{formatINR(d.amount)}</b>,
             },
-            {
-              key: "act",
-              head: "",
-              align: "right",
-              cell: () => (
-                <Button size="sm" variant="outline">
-                  <Receipt className="size-3.5" /> Slip
-                </Button>
-              ),
-            },
           ]}
           mobile={(d) => (
             <div className="flex items-start justify-between gap-3">
@@ -164,13 +149,6 @@ export function CashDropHistory() {
           )}
         />
       )}
-
-      <CashDropSlipSheet
-        deposit={selected}
-        onOpenChange={(o) => {
-          if (!o) setOpenId(null);
-        }}
-      />
     </Card>
   );
 }

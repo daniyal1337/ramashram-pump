@@ -211,7 +211,7 @@ export function CASettlementSheet({
       open={open}
       onOpenChange={onOpenChange}
       title={`${ca?.name ?? employeeName(s, h.fromCaId)} · Account Closing`}
-      description={`Pump ${h.pump} · ${h.side === "front" ? "Front" : "Back"} · Shift ${h.shift} · handed over at ${h.time}`}
+      description={`Pump ${h.pump} · ${h.side === "front" ? "Front" : "Back"} · Shift ${h.shift} · ${h.toCaId ? "handed over" : "nozzles closed"} at ${h.time}`}
       footer={
         closed ? (
           <Button

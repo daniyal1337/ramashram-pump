@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { Wrench, UserPlus } from "lucide-react";
+import { CheckCircle2, Wrench, UserPlus } from "lucide-react";
+import { toast } from "sonner";
 import { useApp } from "@/store/app-store";
 import {
   assignmentFor,
@@ -14,6 +15,7 @@ import {
 import type { ShiftId, Side, TankId } from "@/data/types";
 import { formatL } from "@/lib/format";
 import { Avatar, FUEL_VAR, fuelClass, Pill } from "@/components/shared/kit";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 const STATE_TONE: Record<PumpState, "success" | "accent" | "warning" | "danger" | "muted"> = {
@@ -39,8 +41,30 @@ export function ForecourtMap({
   onPickPump?: (pump: number) => void;
 }) {
   const s = useApp();
+  const canSetMaintenance = s.role === "owner" || s.role === "manager";
   const row1 = [3, 2, 1];
   const row2 = [6, 5, 4];
+
+  const toggleMaintenance = (pumpId: number, maint: boolean) => {
+    if (maint) {
+      s.setPumpStatus(pumpId, "active");
+      toast.success(`Pump ${pumpId} is active again`);
+      return;
+    }
+    const names = [
+      ...new Set(
+        s.assignments
+          .filter((a) => a.pump === pumpId && a.shift === shift)
+          .map((a) => employeeName(s, a.caId)),
+      ),
+    ];
+    const note = names.length
+      ? `\n\n${names.join(" and ")} will stay assigned in Shift ${shift}. Do any CA change first: the pump cannot be opened on the map during maintenance.`
+      : "";
+    if (!window.confirm(`Put Pump ${pumpId} under maintenance?${note}`)) return;
+    s.setPumpStatus(pumpId, "maintenance");
+    toast.success(`Pump ${pumpId} is under maintenance`);
+  };
 
   const renderPump = (pumpId: number) => {
     const pump = s.pumps.find((p) => p.id === pumpId)!;
@@ -112,9 +136,12 @@ export function ForecourtMap({
         role="button"
         tabIndex={0}
         aria-label={`Pump ${pumpId} details`}
-        onClick={() => onPickPump?.(pumpId)}
-        onKeyDown={(e) => e.key === "Enter" && onPickPump?.(pumpId)}
-        className="group relative flex cursor-pointer flex-col items-stretch"
+        onClick={() => !maint && onPickPump?.(pumpId)}
+        onKeyDown={(e) => e.key === "Enter" && !maint && onPickPump?.(pumpId)}
+        className={cn(
+          "group relative flex flex-col items-stretch",
+          maint ? "cursor-default" : "cursor-pointer",
+        )}
       >
         {/* Dispenser cabinet */}
         <div
@@ -166,6 +193,27 @@ export function ForecourtMap({
           <div className="space-y-1.5 p-2">
             {pairBtn("front", frontNozzles, frontAsg)}
             {pairBtn("back", backNozzles, backAsg)}
+            {canSetMaintenance && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                aria-label={
+                  maint
+                    ? `Remove Pump ${pumpId} from maintenance`
+                    : `Put Pump ${pumpId} under maintenance`
+                }
+                className={cn("w-full text-xs", maint ? "text-success" : "text-muted-foreground")}
+                onKeyDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleMaintenance(pumpId, maint);
+                }}
+              >
+                {maint ? <CheckCircle2 className="size-3.5" /> : <Wrench className="size-3.5" />}
+                {maint ? "Make Active" : "Maintenance"}
+              </Button>
+            )}
           </div>
         </div>
         {/* Island kerb base */}

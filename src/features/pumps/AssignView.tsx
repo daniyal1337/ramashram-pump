@@ -284,7 +284,7 @@ export function AssignView() {
         </Card>
       )}
 
-      {/* CA Handovers: summary, shift-wise totals and handover cards */}
+      {/* CA Handovers: one card per handover */}
       <HandoverBoard onOpen={setSettleId} />
 
       {/* Mid-shift cash drops with unique receipt numbers */}
@@ -332,6 +332,7 @@ export function AssignView() {
         initialSide={pick.side}
         initialShift={shift}
         initialMode={pick.mode}
+        onClosed={setSettleId}
       />
     </div>
   );

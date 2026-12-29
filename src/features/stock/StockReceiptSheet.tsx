@@ -23,10 +23,13 @@ export function StockReceiptSheet({
   open,
   onOpenChange,
   defaultTankId,
+  defaultQty = 12000,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   defaultTankId?: TankId;
+  /** Litres filled in when the sheet opens. */
+  defaultQty?: number | undefined;
 }) {
   const s = useApp();
   const [tankId, setTankId] = React.useState<TankId>(defaultTankId ?? "hsd");
@@ -46,7 +49,10 @@ export function StockReceiptSheet({
     if (fuel) setRate(DEFAULT_RATES[fuel]);
     setOverrideCap(false);
   };
-  useOnOpen(open, () => selectTank(defaultTankId ?? tankId));
+  useOnOpen(open, () => {
+    selectTank(defaultTankId ?? tankId);
+    setQty(String(defaultQty));
+  });
 
   const tank = s.tanks.find((t) => t.id === tankId) ?? s.tanks[0]!;
   const stats = tankToday(s, tank.id);

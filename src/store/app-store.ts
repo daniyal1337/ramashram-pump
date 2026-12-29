@@ -154,7 +154,8 @@ interface Actions {
     pump: number;
     side: Side;
     shift: ShiftId;
-    toCaId: string;
+    /** null closes the nozzle pair: final readings are taken and no CA is assigned. */
+    toCaId: string | null;
     time: string;
     end: string;
     readings: Array<{ nozzleId: string; opening: number; closing: number }>;
@@ -319,7 +320,10 @@ export const useApp = create<AppState>()((set, get) => ({
     if (!existing) return { ok: false, error: "No CA currently assigned to this nozzle pair." };
     if (existing.caId === toCaId)
       return { ok: false, error: "Select a different CA to hand over to." };
-    if (!s.employees.some((e) => e.id === toCaId && e.role === "CA" && e.status === "active"))
+    if (
+      toCaId !== null &&
+      !s.employees.some((e) => e.id === toCaId && e.role === "CA" && e.status === "active")
+    )
       return { ok: false, error: "Choose an active incoming CA." };
     const pairNozzles = s.nozzles.filter((n) => n.pump === pump && n.side === side);
     const calcReadings: CAHandoverReading[] = [];
@@ -334,6 +338,15 @@ export const useApp = create<AppState>()((set, get) => ({
           error: `${n.id} closing reading cannot be less than opening (${entry.opening}).`,
         };
       }
+      // With no incoming CA, sales past this reading would belong to nobody.
+      const shiftClosing = s.readings.find(
+        (r) => r.nozzleId === n.id && r.shift === shift,
+      )?.closing;
+      if (toCaId === null && shiftClosing != null && shiftClosing > entry.closing)
+        return {
+          ok: false,
+          error: `${n.id} shift closing is already ${shiftClosing}. Enter that reading, or correct it in Sales first.`,
+        };
       const previous = s.handovers
         .find((h) => h.shift === shift && h.readings.some((r) => r.nozzleId === n.id))
         ?.readings.find((r) => r.nozzleId === n.id)?.closing;
@@ -377,12 +390,15 @@ export const useApp = create<AppState>()((set, get) => ({
       ...(photo ? { photo } : {}),
     };
     const fromName = s.employees.find((e) => e.id === existing.caId)?.name ?? "CA";
-    const toName = s.employees.find((e) => e.id === toCaId)?.name ?? "CA";
+    const toName =
+      toCaId === null ? "No CA" : (s.employees.find((e) => e.id === toCaId)?.name ?? "CA");
     set((st) => ({
       handovers: [handover, ...st.handovers],
       assignments: [
         ...st.assignments.filter((x) => !(x.pump === pump && x.side === side && x.shift === shift)),
-        { id: uid("a"), caId: toCaId, pump, side, shift, start: time, end },
+        ...(toCaId === null
+          ? []
+          : [{ id: uid("a"), caId: toCaId, pump, side, shift, start: time, end }]),
       ],
       readings: st.readings.map((r) => {
         const matched = calcReadings.find((cr) => cr.nozzleId === r.nozzleId);
@@ -396,6 +412,14 @@ export const useApp = create<AppState>()((set, get) => ({
         return r;
       }),
     }));
+    // A closed pair's reading is final, so the next shift opens from it.
+    if (toCaId === null)
+      for (const cr of calcReadings) {
+        const next = get().readings.find(
+          (r) => r.nozzleId === cr.nozzleId && r.shift === shift + 1,
+        );
+        if (next && next.opening !== cr.closing) get().setClosing(cr.nozzleId, shift, cr.closing);
+      }
     get().log(
       "assign",
       `CA handover on Pump ${pump} (${side}) · ${fromName} → ${toName} · ${totalLitres.toLocaleString("en-IN")} L (₹${totalAmount.toLocaleString("en-IN")})`,
