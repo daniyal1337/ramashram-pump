@@ -483,6 +483,7 @@ model Employee {
   attendanceRecords  AttendanceRecord[]
   payrollAdjustments PayrollAdjustment[]
   salaryPayments     SalaryPayment[]
+  uniformItems       EmployeeUniform[]
   dailyCaRollups     DailyCaRollup[]
   assignedTasks      DailyTask[]
   assignedReminders  Reminder[]
@@ -553,6 +554,24 @@ model SalaryPayment {
 
   @@index([employeeId, month])
   @@map("salary_payments")
+}
+
+model EmployeeUniform {
+  id         String    @id @default(cuid()) @db.VarChar(64)
+  employeeId String    @map("employee_id") @db.VarChar(64)
+  itemName   String    @map("item_name") @db.VarChar(100)
+  size       String?   @db.VarChar(32)
+  quantity   Int       @default(1)
+  issuedAt   DateTime  @map("issued_at") @db.Date
+  returnedAt DateTime? @map("returned_at") @db.Date
+  condition  String?   @db.VarChar(64)
+  note       String?   @db.VarChar(255)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, issuedAt])
+  @@map("employee_uniforms")
 }
 
 // ---------------------------------------------------------------------------
