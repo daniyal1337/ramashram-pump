@@ -145,3 +145,79 @@ export type UpdateEmployeeUniformInput = z.infer<
   typeof updateEmployeeUniformSchema
 >;
 
+export const employeeRoleSchema = z.enum([
+  "CA",
+  "CASHIER",
+  "MANAGER",
+  "SUPERVISOR",
+  "OTHER",
+]);
+
+export const employeeRoleFilterSchema = z.enum([
+  "ALL",
+  "CA",
+  "CASHIER",
+  "MANAGER",
+  "SUPERVISOR",
+  "OTHER",
+]);
+
+export const employeesOverviewQuerySchema = z.object({
+  month: monthSchema.optional(),
+  search: z
+    .string()
+    .trim()
+    .max(120)
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+  role: employeeRoleFilterSchema.default("ALL"),
+});
+
+export type EmployeesOverviewQueryInput = z.infer<
+  typeof employeesOverviewQuerySchema
+>;
+
+export const createEmployeeSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  role: employeeRoleSchema,
+  monthlyGross: z.coerce
+    .number()
+    .finite()
+    .positive("Monthly gross must be greater than 0."),
+  designation: z.string().trim().min(1).max(100),
+  phone: z.string().trim().max(32).optional(),
+  address: z.string().trim().max(255).optional(),
+  joinedAt: dateOnlySchema.optional(),
+  reference: z.string().trim().max(255).optional(),
+  documentsPdfUrl: z.string().trim().url().max(512).optional(),
+});
+
+export type CreateEmployeeInput = z.infer<typeof createEmployeeSchema>;
+
+export const shortagesQuerySchema = z.object({
+  month: monthSchema.optional(),
+  role: employeeRoleFilterSchema.default("CA"),
+  search: z
+    .string()
+    .trim()
+    .max(120)
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+});
+
+export type ShortagesQueryInput = z.infer<typeof shortagesQuerySchema>;
+
+export const createBalanceShortageSchema = z.object({
+  employeeId: z.string().min(1).max(64),
+  date: dateOnlySchema,
+  amount: z.coerce
+    .number()
+    .finite()
+    .refine((v) => v !== 0, "Amount must be non-zero."),
+  note: z.string().trim().max(255).optional(),
+});
+
+export type CreateBalanceShortageInput = z.infer<
+  typeof createBalanceShortageSchema
+>;
+

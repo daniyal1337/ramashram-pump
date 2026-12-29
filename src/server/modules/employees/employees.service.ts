@@ -14,8 +14,12 @@ import {
   REQUIRED_DOCUMENT_TYPES,
   type CaOverviewQueryInput,
   type CaProfileQueryInput,
+  type CreateBalanceShortageInput,
+  type CreateEmployeeInput,
   type CreateEmployeeUniformInput,
   type CreateSalaryPaymentInput,
+  type EmployeesOverviewQueryInput,
+  type ShortagesQueryInput,
   type UpdateEmployeeStatusInput,
   type UpdateEmployeeUniformInput,
   type UploadEmployeeDocumentInput,
@@ -1123,5 +1127,487 @@ export async function updateEmployeeUniform(
       createdAt: updated.createdAt.toISOString(),
     };
   });
+}
+
+// ---------------------------------------------------------------------------
+// 7. Employees Overview (GET /api/employees/overview)
+// ---------------------------------------------------------------------------
+
+function getCurrentMonth(): string {
+  return getCurrentDateOnly().slice(0, 7);
+}
+
+export async function getEmployeesOverview(
+  ctx: AuthContext,
+  query: EmployeesOverviewQueryInput,
+) {
+  assertPermission(ctx, "employees:read");
+  const db = getDb();
+
+  const month = query.month ?? getCurrentMonth();
+  const { start: monthStart, end: monthEnd } = computeMonthDateRange(month);
+
+  const where: Prisma.EmployeeWhereInput = {
+    stationId: ctx.stationId,
+  };
+
+  if (query.role !== "ALL") {
+    where.role = query.role;
+  }
+
+  if (query.search) {
+    where.OR = [
+      { name: { contains: query.search } },
+      { empCode: { contains: query.search } },
+      { phone: { contains: query.search } },
+    ];
+  }
+
+  const employees = await db.employee.findMany({
+    where,
+    orderBy: [{ role: "asc" }, { empCode: "asc" }],
+    include: {
+      documents: {
+        select: { status: true, verified: true },
+      },
+      attendanceRecords: {
+        where: { date: { gte: monthStart, lte: monthEnd } },
+        select: { status: true },
+      },
+      payrollAdjustments: {
+        where: { month },
+        select: { type: true, amount: true },
+      },
+      uniformItems: {
+        where: { issuedAt: { gte: monthStart, lte: monthEnd } },
+        select: { quantity: true },
+      },
+    },
+  });
+
+  let activeToday = 0;
+  let balanceShortageTotal = 0;
+  let netPayrollPayable = 0;
+
+  const rows = employees.map((emp) => {
+    const effectiveStatus = emp.onLeave ? "ON_LEAVE" : emp.status;
+    if (effectiveStatus === "ACTIVE") {
+      activeToday += 1;
+    }
+
+    let presentDays = 0;
+    for (const rec of emp.attendanceRecords) {
+      if (rec.status === "PRESENT") presentDays += 1;
+      else if (rec.status === "HALF_DAY") presentDays += 0.5;
+    }
+
+    const docsVerified = emp.documents.filter(
+      (d) => d.verified || d.status === "VERIFIED",
+    ).length;
+
+    let incentivesAndBonus = 0;
+    let advanceAndDeductions = 0;
+    let shortageTotal = 0;
+    for (const adj of emp.payrollAdjustments) {
+      const amt = toNumber(adj.amount);
+      if (adj.type === "INCENTIVE" || adj.type === "BONUS") {
+        incentivesAndBonus += amt;
+      } else if (adj.type === "ADVANCE") {
+        advanceAndDeductions += amt;
+      } else if (adj.type === "DEDUCTION") {
+        advanceAndDeductions += amt;
+        shortageTotal += amt;
+      }
+    }
+
+    const uniformTotal = emp.uniformItems.reduce(
+      (sum, u) => sum + u.quantity,
+      0,
+    );
+
+    const monthlyGross = toNumber(emp.monthlyGross);
+    const salary = computeNetSalary({
+      monthlyGross,
+      daysPresent: presentDays,
+      incentivesAndBonus,
+      advanceAndDeductions,
+    });
+
+    balanceShortageTotal += shortageTotal;
+    netPayrollPayable += salary.netSalaryPayable;
+
+    return {
+      id: emp.id,
+      empCode: emp.empCode,
+      name: emp.name,
+      role: emp.role,
+      designation: emp.designation,
+      phone: emp.phone,
+      status: effectiveStatus,
+      onLeave: emp.onLeave,
+      attendance: `${presentDays}/30`,
+      presentDays,
+      docsVerified: `${docsVerified}/${REQUIRED_DOCUMENT_TYPES.length}`,
+      docsVerifiedCount: docsVerified,
+      shortageTotal: round2(shortageTotal),
+      uniformTotal,
+      monthlyGross: round2(monthlyGross),
+      netPayable: salary.netSalaryPayable,
+    };
+  });
+
+  return {
+    month,
+    filters: {
+      role: query.role,
+      search: query.search ?? "",
+    },
+    summary: {
+      totalStaff: rows.length,
+      activeToday,
+      balanceShortageTotal: round2(balanceShortageTotal),
+      netPayrollPayable: round2(netPayrollPayable),
+    },
+    rows,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 8. Create Employee (POST /api/employees)
+// ---------------------------------------------------------------------------
+
+export async function createEmployee(
+  ctx: AuthContext,
+  input: CreateEmployeeInput,
+) {
+  if (
+    !hasPermission(ctx.role, "employees:attendance") &&
+    !hasPermission(ctx.role, "employees:payroll")
+  ) {
+    throw new ForbiddenError(
+      "Requires 'employees:attendance' or 'employees:payroll' permission.",
+    );
+  }
+
+  const db = getDb();
+
+  return db.$transaction(async (tx) => {
+    const existingCount = await tx.employee.count({
+      where: { stationId: ctx.stationId, role: input.role },
+    });
+    const nextNum = 101 + existingCount;
+    let empCode = `RSS-${input.role}-${nextNum}`;
+
+    // Guard against gaps/collisions if an employee was deleted or seeded differently
+    let suffix = nextNum;
+    while (
+      await tx.employee.findUnique({
+        where: { stationId_empCode: { stationId: ctx.stationId, empCode } },
+        select: { id: true },
+      })
+    ) {
+      suffix += 1;
+      empCode = `RSS-${input.role}-${suffix}`;
+    }
+
+    const joinedAt = input.joinedAt
+      ? parseDateOnly(input.joinedAt)
+      : parseDateOnly(getCurrentDateOnly());
+
+    const created = await tx.employee.create({
+      data: {
+        stationId: ctx.stationId,
+        empCode,
+        name: input.name,
+        role: input.role,
+        designation: input.designation,
+        phone: input.phone ?? null,
+        address: input.address ?? null,
+        joinedAt,
+        status: "ACTIVE",
+        monthlyGross: new Prisma.Decimal(input.monthlyGross),
+        onLeave: false,
+      },
+    });
+
+    await tx.auditLog.create({
+      data: {
+        stationId: ctx.stationId,
+        actorId: ctx.userId,
+        entityType: "Employee",
+        entityId: created.id,
+        action: "CREATED",
+        afterState: {
+          empCode: created.empCode,
+          name: created.name,
+          role: created.role,
+          designation: created.designation,
+          phone: created.phone,
+          monthlyGross: toNumber(created.monthlyGross),
+          joinedAt: formatDateOnly(created.joinedAt),
+          reference: input.reference ?? null,
+          documentsPdfUrl: input.documentsPdfUrl ?? null,
+        },
+        reason: input.reference ?? null,
+      },
+    });
+
+    return {
+      id: created.id,
+      empCode: created.empCode,
+      name: created.name,
+      role: created.role,
+      designation: created.designation,
+      phone: created.phone,
+      address: created.address,
+      joinedAt: formatDateOnly(created.joinedAt),
+      status: created.status,
+      onLeave: created.onLeave,
+      monthlyGross: round2(toNumber(created.monthlyGross)),
+      createdAt: created.createdAt.toISOString(),
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 9. Balance Shortage Register (GET / POST / CSV Export)
+// ---------------------------------------------------------------------------
+
+function extractDateDay(note: string | null, fallbackDate: Date): number {
+  if (note) {
+    const match = note.match(/(\d{4}-\d{2}-\d{2})/);
+    if (match && match[1]) {
+      const day = Number(match[1].slice(8, 10));
+      if (day >= 1 && day <= 31) return day;
+    }
+  }
+  return fallbackDate.getUTCDate();
+}
+
+export async function getShortageRegister(
+  ctx: AuthContext,
+  query: ShortagesQueryInput,
+) {
+  assertPermission(ctx, "employees:read");
+  const db = getDb();
+
+  const month = query.month ?? getCurrentMonth();
+  const { end: monthEnd } = computeMonthDateRange(month);
+  const daysInMonth = monthEnd.getUTCDate();
+
+  const where: Prisma.EmployeeWhereInput = {
+    stationId: ctx.stationId,
+  };
+  if (query.role !== "ALL") {
+    where.role = query.role;
+  }
+  if (query.search) {
+    where.OR = [
+      { name: { contains: query.search } },
+      { empCode: { contains: query.search } },
+      { phone: { contains: query.search } },
+    ];
+  }
+
+  const employees = await db.employee.findMany({
+    where,
+    orderBy: [{ empCode: "asc" }],
+    select: {
+      id: true,
+      empCode: true,
+      name: true,
+      role: true,
+      payrollAdjustments: {
+        where: { month, type: "DEDUCTION" },
+        select: { id: true, amount: true, note: true, createdAt: true },
+        orderBy: { createdAt: "asc" },
+      },
+    },
+  });
+
+  const dayTotals: Record<string, number> = {};
+  for (let d = 1; d <= 31; d += 1) {
+    dayTotals[String(d)] = 0;
+  }
+
+  let monthShortage = 0;
+  let staffWithShortageCount = 0;
+  let entriesCount = 0;
+  let highest: { employeeId: string; name: string; amount: number } | null =
+    null;
+
+  const rows = employees.map((emp) => {
+    const dailyTotals: Record<string, number> = {};
+    for (let d = 1; d <= 31; d += 1) {
+      dailyTotals[String(d)] = 0;
+    }
+
+    let empTotal = 0;
+    for (const adj of emp.payrollAdjustments) {
+      const amt = toNumber(adj.amount);
+      const day = extractDateDay(adj.note, adj.createdAt);
+      const key = String(day);
+      dailyTotals[key] = round2((dailyTotals[key] ?? 0) + amt);
+      dayTotals[key] = round2((dayTotals[key] ?? 0) + amt);
+      empTotal += amt;
+      entriesCount += 1;
+    }
+
+    const total = round2(empTotal);
+    monthShortage += total;
+    if (total > 0) {
+      staffWithShortageCount += 1;
+    }
+    if (!highest || total > highest.amount) {
+      highest = {
+        employeeId: emp.id,
+        name: emp.name,
+        amount: total,
+      };
+    }
+
+    return {
+      employeeId: emp.id,
+      empCode: emp.empCode,
+      name: emp.name,
+      role: emp.role,
+      dailyTotals,
+      total,
+    };
+  });
+
+  return {
+    month,
+    daysInMonth,
+    filters: {
+      role: query.role,
+      search: query.search ?? "",
+    },
+    kpis: {
+      monthShortage: round2(monthShortage),
+      staffWithShortageCount,
+      listedStaffCount: rows.length,
+      entriesCount,
+      highest,
+    },
+    rows,
+    dayTotals,
+  };
+}
+
+export async function addBalanceShortage(
+  ctx: AuthContext,
+  input: CreateBalanceShortageInput,
+) {
+  if (
+    !hasPermission(ctx.role, "employees:attendance") &&
+    !hasPermission(ctx.role, "employees:payroll")
+  ) {
+    throw new ForbiddenError(
+      "Requires 'employees:attendance' or 'employees:payroll' permission.",
+    );
+  }
+
+  const db = getDb();
+  const month = input.date.slice(0, 7);
+  const formattedNote = input.note
+    ? `[${input.date}] ${input.note}`
+    : `[${input.date}] Balance shortage entry`;
+
+  return db.$transaction(async (tx) => {
+    const employee = await tx.employee.findFirst({
+      where: { id: input.employeeId, stationId: ctx.stationId },
+      select: { id: true, name: true, empCode: true },
+    });
+
+    if (!employee) {
+      throw new NotFoundError("Employee not found.");
+    }
+
+    const adjustment = await tx.payrollAdjustment.create({
+      data: {
+        employeeId: employee.id,
+        month,
+        type: "DEDUCTION",
+        amount: new Prisma.Decimal(input.amount),
+        note: formattedNote.slice(0, 255),
+      },
+    });
+
+    await tx.auditLog.create({
+      data: {
+        stationId: ctx.stationId,
+        actorId: ctx.userId,
+        entityType: "PayrollAdjustment",
+        entityId: adjustment.id,
+        action: "SHORTAGE_RECORDED",
+        afterState: {
+          employeeId: employee.id,
+          month,
+          date: input.date,
+          type: adjustment.type,
+          amount: toNumber(adjustment.amount),
+          note: adjustment.note,
+        },
+      },
+    });
+
+    return {
+      id: adjustment.id,
+      employeeId: adjustment.employeeId,
+      month: adjustment.month,
+      date: input.date,
+      type: adjustment.type,
+      amount: round2(toNumber(adjustment.amount)),
+      note: adjustment.note,
+      createdAt: adjustment.createdAt.toISOString(),
+    };
+  });
+}
+
+function escapeCsvCell(value: string | number): string {
+  const str = String(value);
+  if (str.includes(",") || str.includes('"') || str.includes("\n")) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export async function exportShortageRegisterCsv(
+  ctx: AuthContext,
+  query: ShortagesQueryInput,
+): Promise<{ filename: string; csv: string }> {
+  const data = await getShortageRegister(ctx, query);
+  const days = Array.from({ length: data.daysInMonth }, (_, i) => String(i + 1));
+
+  const header = ["Emp Code", "Name", "Role", ...days, "Total"].map(
+    escapeCsvCell,
+  );
+  const lines = [header.join(",")];
+
+  for (const row of data.rows) {
+    const line = [
+      row.empCode,
+      row.name,
+      row.role,
+      ...days.map((d) => row.dailyTotals[d] ?? 0),
+      row.total,
+    ].map(escapeCsvCell);
+    lines.push(line.join(","));
+  }
+
+  const footer = [
+    "TOTAL",
+    "",
+    "",
+    ...days.map((d) => data.dayTotals[d] ?? 0),
+    data.kpis.monthShortage,
+  ].map(escapeCsvCell);
+  lines.push(footer.join(","));
+
+  return {
+    filename: `balance-shortage-${data.month}.csv`,
+    csv: lines.join("\n"),
+  };
 }
 
