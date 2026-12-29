@@ -290,7 +290,7 @@ export async function getAssignmentsOverview(
     activeAssignments.map((a) => [a.nozzleId, a]),
   );
 
-  const [handoversRaw, historyRaw] =
+  const [handoversRaw, historyRaw, cashDropsRaw, handoverAuditsRaw] =
     shiftIdsForDay.length > 0
       ? await Promise.all([
           db.caHandover.findMany({
@@ -324,8 +324,27 @@ export async function getAssignmentsOverview(
               shiftInstance: { select: { shiftNumber: true, shiftCode: true } },
             },
           }),
+          db.caDeposit.findMany({
+            where: { shiftInstanceId: { in: shiftIdsForDay } },
+            orderBy: { occurredAt: "desc" },
+            include: {
+              ca: { select: { id: true, name: true, empCode: true } },
+              cashier: { select: { id: true, name: true, empCode: true } },
+              shiftInstance: { select: { shiftNumber: true, shiftCode: true } },
+            },
+          }),
+          db.auditLog.findMany({
+            where: {
+              stationId: ctx.stationId,
+              action: "CA_HANDOVER_CREATED",
+              entityType: "CaHandover",
+            },
+            orderBy: { createdAt: "desc" },
+            take: 100,
+            select: { entityId: true, afterState: true, createdAt: true },
+          }),
         ])
-      : [[], []];
+      : [[], [], [], []];
 
   // Underground tank quick-links
   const tankQuickLinks = tanks.map((t) => {
@@ -478,6 +497,68 @@ export async function getAssignmentsOverview(
     status: a.status,
   }));
 
+  const shiftSummaries = [1, 2, 3].map((sn) => {
+    const sHandovers = handoversToday.filter((h) => h.shiftNumber === sn);
+    const sObj = dayShifts.find((s) => s.shiftNumber === sn);
+    return {
+      shiftNumber: sn,
+      shiftCode: `S${sn}`,
+      status: sObj?.status ?? null,
+      totalSales: round2(sHandovers.reduce((sum, h) => sum + h.totalAmount, 0)),
+      fuelSold: round2(sHandovers.reduce((sum, h) => sum + h.totalQty, 0)),
+      handoversCount: sHandovers.length,
+      closedHandovers: sHandovers.length,
+      openHandovers: 0,
+      shortage: null as number | null,
+    };
+  });
+
+  const kpis = {
+    totalSales: round2(handoversToday.reduce((sum, h) => sum + h.totalAmount, 0)),
+    fuelSold: round2(handoversToday.reduce((sum, h) => sum + h.totalQty, 0)),
+    handoversCount: handoversToday.length,
+    closedHandovers: handoversToday.length,
+    openHandovers: 0,
+    shortage: null as number | null,
+  };
+
+  const dayHandoverIds = new Set(handoversToday.map((h) => h.id));
+  const pumpPhotoItems = handoverAuditsRaw
+    .filter((a) => dayHandoverIds.has(a.entityId))
+    .flatMap((a) => {
+      const state = a.afterState as { photoUrl?: string | null } | null;
+      if (!state || typeof state.photoUrl !== "string" || state.photoUrl.length === 0) {
+        return [];
+      }
+      return [
+        {
+          handoverId: a.entityId,
+          photoUrl: state.photoUrl,
+          createdAt: a.createdAt.toISOString(),
+        },
+      ];
+    });
+
+  const cashDropItems = cashDropsRaw.map((d) => ({
+    id: d.id,
+    shiftNumber: d.shiftInstance.shiftNumber,
+    shiftCode: d.shiftInstance.shiftCode,
+    ca: d.ca,
+    cashier: d.cashier,
+    depositType: d.depositType,
+    amount: toNumber(d.amount),
+    denominations: d.denominations,
+    status: d.status,
+    remarks: d.remarks,
+    occurredAt: d.occurredAt.toISOString(),
+  }));
+
+  const cashDropHistory = {
+    totalDrops: cashDropItems.length,
+    totalAmount: round2(cashDropItems.reduce((sum, d) => sum + d.amount, 0)),
+    drops: cashDropItems,
+  };
+
   return {
     shift: shift
       ? {
@@ -494,11 +575,18 @@ export async function getAssignmentsOverview(
       assignedPairs,
       unassignedPairs: Math.max(0, totalPairs - assignedPairs),
     },
+    kpis,
+    shiftSummaries,
     fuelRates,
     tanks: tankQuickLinks,
     pumps: pumpsLayout,
     nozzleList,
     handoversToday,
+    pumpPhotos: {
+      count: pumpPhotoItems.length,
+      items: pumpPhotoItems,
+    },
+    cashDropHistory,
     historyToday,
     filterOptions: {
       pumps: allPumps
@@ -1128,8 +1216,19 @@ export async function listCashDrops(
     },
   });
 
+  const searchNeedle = query.search?.trim().toLowerCase();
+  const filteredDrops = searchNeedle
+    ? drops.filter(
+        (d) =>
+          d.id.toLowerCase().includes(searchNeedle) ||
+          d.ca.name.toLowerCase().includes(searchNeedle) ||
+          d.ca.empCode.toLowerCase().includes(searchNeedle) ||
+          (d.remarks?.toLowerCase().includes(searchNeedle) ?? false),
+      )
+    : drops;
+
   const alreadyDeposited = round2(
-    drops.reduce((sum, d) => sum + toNumber(d.amount), 0),
+    filteredDrops.reduce((sum, d) => sum + toNumber(d.amount), 0),
   );
 
   return {
@@ -1140,7 +1239,7 @@ export async function listCashDrops(
       status: shift.status,
     },
     alreadyDeposited,
-    drops: drops.map((d) => ({
+    drops: filteredDrops.map((d) => ({
       id: d.id,
       ca: d.ca,
       depositType: d.depositType,
@@ -1150,6 +1249,196 @@ export async function listCashDrops(
       remarks: d.remarks,
       occurredAt: d.occurredAt.toISOString(),
     })),
+  };
+}
+
+const SHIFT_LABELS: Record<number, string> = {
+  1: "Shift 1 · Morning",
+  2: "Shift 2 · Evening",
+  3: "Shift 3 · Night",
+};
+
+const ONES = [
+  "",
+  "One",
+  "Two",
+  "Three",
+  "Four",
+  "Five",
+  "Six",
+  "Seven",
+  "Eight",
+  "Nine",
+  "Ten",
+  "Eleven",
+  "Twelve",
+  "Thirteen",
+  "Fourteen",
+  "Fifteen",
+  "Sixteen",
+  "Seventeen",
+  "Eighteen",
+  "Nineteen",
+];
+const TENS = [
+  "",
+  "",
+  "Twenty",
+  "Thirty",
+  "Forty",
+  "Fifty",
+  "Sixty",
+  "Seventy",
+  "Eighty",
+  "Ninety",
+];
+
+function twoDigitsToWords(n: number): string {
+  if (n < 20) return ONES[n] ?? "";
+  const t = Math.floor(n / 10);
+  const o = n % 10;
+  return `${TENS[t] ?? ""}${o ? ` ${ONES[o] ?? ""}` : ""}`.trim();
+}
+
+function integerToIndianWords(num: number): string {
+  if (num === 0) return "Zero";
+  let n = Math.floor(Math.abs(num));
+  const parts: string[] = [];
+
+  const crore = Math.floor(n / 10000000);
+  if (crore > 0) {
+    parts.push(`${integerToIndianWords(crore)} Crore`);
+    n %= 10000000;
+  }
+  const lakh = Math.floor(n / 100000);
+  if (lakh > 0) {
+    parts.push(`${twoDigitsToWords(lakh)} Lakh`);
+    n %= 100000;
+  }
+  const thousand = Math.floor(n / 1000);
+  if (thousand > 0) {
+    parts.push(`${twoDigitsToWords(thousand)} Thousand`);
+    n %= 1000;
+  }
+  const hundred = Math.floor(n / 100);
+  if (hundred > 0) {
+    parts.push(`${ONES[hundred] ?? ""} Hundred`);
+    n %= 100;
+  }
+  if (n > 0) {
+    parts.push(twoDigitsToWords(n));
+  }
+  return parts.join(" ").trim();
+}
+
+export function amountToRupeesWords(amount: number): string {
+  const rounded = round2(amount);
+  const rupees = Math.floor(rounded);
+  const paise = Math.round((rounded - rupees) * 100);
+  if (paise > 0) {
+    return `Rupees ${integerToIndianWords(rupees)} and ${twoDigitsToWords(paise)} Paise Only`;
+  }
+  return `Rupees ${integerToIndianWords(rupees)} Only`;
+}
+
+export async function getCashDropReceipt(ctx: AuthContext, depositId: string) {
+  assertPermission(ctx, "assignments:read");
+  const db = getDb();
+
+  const deposit = await db.caDeposit.findUnique({
+    where: { id: depositId },
+    include: {
+      ca: { select: { id: true, name: true, empCode: true, phone: true } },
+      cashier: { select: { id: true, name: true, empCode: true } },
+      shiftInstance: {
+        include: {
+          station: {
+            select: { name: true, address: true, phone: true },
+          },
+        },
+      },
+    },
+  });
+
+  if (!deposit || deposit.shiftInstance.stationId !== ctx.stationId) {
+    throw new NotFoundError("Cash drop receipt not found in this station.");
+  }
+
+  if (ctx.role === "CA" && ctx.employeeId !== deposit.caId) {
+    throw new ForbiddenError("You can only view your own cash drop receipts.");
+  }
+
+  const [sameShiftDrops, caAssignments] = await Promise.all([
+    db.caDeposit.findMany({
+      where: {
+        shiftInstanceId: deposit.shiftInstanceId,
+        caId: deposit.caId,
+      },
+      select: { amount: true },
+    }),
+    db.pumpAssignment.findMany({
+      where: {
+        shiftInstanceId: deposit.shiftInstanceId,
+        caId: deposit.caId,
+      },
+      include: {
+        pump: { select: { unitLabel: true } },
+        nozzle: { select: { displayCode: true, slot: true } },
+      },
+      orderBy: [{ startAt: "asc" }],
+    }),
+  ]);
+
+  const totalDroppedThisShift = round2(
+    sameShiftDrops.reduce((sum, d) => sum + toNumber(d.amount), 0),
+  );
+
+  // Format deterministic receipt number: CD-YYMMDD-<last 3 chars or suffix>
+  const bDate = formatDateOnly(deposit.shiftInstance.businessDate);
+  const yyMmDd = `${bDate.slice(2, 4)}${bDate.slice(5, 7)}${bDate.slice(8, 10)}`;
+  const receiptNo = `CD-${yyMmDd}-${deposit.id.slice(-3).toUpperCase()}`;
+
+  let pumpNozzles: string | null = null;
+  if (caAssignments.length > 0) {
+    const first = caAssignments[0]!;
+    const sideLabel =
+      first.side === "FRONT" ? "Front" : first.side === "BACK" ? "Back" : "";
+    const slots = caAssignments
+      .filter((a) => a.pumpId === first.pumpId && a.side === first.side)
+      .map((a) => `N${a.nozzle.slot}`);
+    const slotText =
+      slots.length > 1
+        ? `(${slots[0]}–${slots[slots.length - 1]})`
+        : slots.length === 1
+          ? `(${slots[0]})`
+          : "";
+    pumpNozzles = `${first.pump.unitLabel}${sideLabel ? ` · ${sideLabel}` : ""}${slotText ? ` ${slotText}` : ""}`;
+  }
+
+  const amount = toNumber(deposit.amount);
+
+  return {
+    id: deposit.id,
+    receiptNo,
+    occurredAt: deposit.occurredAt.toISOString(),
+    station: deposit.shiftInstance.station,
+    amount,
+    amountInWords: amountToRupeesWords(amount),
+    ca: deposit.ca,
+    shift: {
+      shiftNumber: deposit.shiftInstance.shiftNumber,
+      shiftCode: deposit.shiftInstance.shiftCode,
+      label:
+        SHIFT_LABELS[deposit.shiftInstance.shiftNumber] ??
+        `Shift ${deposit.shiftInstance.shiftNumber}`,
+      businessDate: bDate,
+    },
+    pumpNozzles,
+    receivedBy: deposit.cashier,
+    totalDroppedThisShift,
+    status: deposit.status,
+    denominations: deposit.denominations,
+    remarks: deposit.remarks,
   };
 }
 

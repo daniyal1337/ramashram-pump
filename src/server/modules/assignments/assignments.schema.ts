@@ -113,6 +113,7 @@ export const cashDropsQuerySchema = z.object({
   caId: z.string().min(1).max(64).optional(),
   shiftNumber: z.coerce.number().int().min(1).max(3).optional(),
   businessDate: dateOnlySchema.optional(),
+  search: z.string().max(120).optional(),
 });
 
 export type CashDropsQueryInput = z.infer<typeof cashDropsQuerySchema>;

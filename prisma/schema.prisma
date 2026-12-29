@@ -168,6 +168,13 @@ enum DigitalTerminalProvider {
   OTHER
 }
 
+enum DigitalPaymentChannel {
+  PAYTM
+  XTRA_POWER
+  ICICI_PINELABS
+  MISC
+}
+
 enum ReminderPriority {
   HIGH
   MEDIUM
@@ -227,6 +234,7 @@ model Station {
   dailyFuelRollups  DailyFuelRollup[]
   dailyCaRollups    DailyCaRollup[]
   cashDrawerEntries CashDrawerEntry[]
+  digitalPayments   DigitalPayment[]
   reminders         Reminder[]
   dailyTasks        DailyTask[]
   uploadBatches     UploadBatch[]
@@ -261,6 +269,7 @@ model User {
   meterCorrections   MeterCorrection[]
   fuelTestings       FuelTesting[]
   createdDrawerTxns  CashDrawerEntry[]
+  createdDigitalPayments DigitalPayment[] @relation("DigitalPaymentCreatedBy")
   createdCreditTxns  CreditTransaction[]
   recordedDips       TankDip[]
   taskUpdates        TaskUpdate[]
@@ -468,6 +477,7 @@ model Employee {
   caSettlements      CaShiftSettlement[]
   caDeposits         CaDeposit[]         @relation("DepositCa")
   confirmedDeposits  CaDeposit[]         @relation("DepositCashier")
+  digitalPayments    DigitalPayment[]
   creditTxns         CreditTransaction[]
   documents          EmployeeDocument[]
   attendanceRecords  AttendanceRecord[]
@@ -1023,6 +1033,30 @@ model DailyDigitalTerminal {
 
   @@unique([sheetId, provider])
   @@map("daily_digital_terminals")
+}
+
+model DigitalPayment {
+  id           String                @id @default(cuid()) @db.VarChar(64)
+  stationId    String                @map("station_id") @db.VarChar(64)
+  caId         String?               @map("ca_id") @db.VarChar(64)
+  businessDate DateTime              @map("business_date") @db.Date
+  paidAt       DateTime              @map("paid_at") @db.DateTime(3)
+  shiftNumber  Int?                  @map("shift_number")
+  channel      DigitalPaymentChannel
+  amount       Decimal               @db.Decimal(14, 2)
+  referenceNo  String?               @map("reference_no") @db.VarChar(100)
+  note         String?               @db.VarChar(500)
+  createdById  String?               @map("created_by_id") @db.VarChar(64)
+  createdAt    DateTime              @default(now()) @map("created_at") @db.DateTime(3)
+
+  station   Station   @relation(fields: [stationId], references: [id], onDelete: Restrict)
+  ca        Employee? @relation(fields: [caId], references: [id], onDelete: SetNull)
+  createdBy User?     @relation("DigitalPaymentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([stationId, businessDate, channel])
+  @@index([stationId, paidAt])
+  @@index([caId])
+  @@map("digital_payments")
 }
 
 model DailyFuelRollup {

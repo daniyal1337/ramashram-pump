@@ -12,6 +12,7 @@ export async function GET(req: NextRequest) {
       caId: sp.get("caId") ?? undefined,
       shiftNumber: sp.get("shiftNumber") ?? undefined,
       businessDate: sp.get("businessDate") ?? undefined,
+      search: sp.get("search") ?? undefined,
     });
     const data = await listCashDrops(ctx, query);
     return jsonOk(data);
